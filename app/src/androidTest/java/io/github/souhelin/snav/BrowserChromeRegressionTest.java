@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.junit.Test;
@@ -24,6 +25,14 @@ public class BrowserChromeRegressionTest {
             java.lang.reflect.Method method = MainActivity.class.getDeclaredMethod("showScreen", int.class);
             method.setAccessible(true);
             method.invoke(activity, screen);
+        } catch (Exception error) { throw new AssertionError(error); }
+    }
+
+    private static void invoke(MainActivity activity, String name, Class<?>[] types, Object... args) {
+        try {
+            java.lang.reflect.Method method = MainActivity.class.getDeclaredMethod(name, types);
+            method.setAccessible(true);
+            method.invoke(activity, args);
         } catch (Exception error) { throw new AssertionError(error); }
     }
 
@@ -686,6 +695,7 @@ public class BrowserChromeRegressionTest {
                         .putBoolean("home_show_recent", prevRecent)
                         .putBoolean("tracker_blocking", prevTracker)
                         .apply();
+                    invoke(activity, "closeAllBrowserTabs", new Class<?>[0]);
                     invoke(activity, "refreshHomeShortcuts", new Class<?>[0]);
                     invoke(activity, "updateHomePrivacyPill", new Class<?>[0]);
                 }
