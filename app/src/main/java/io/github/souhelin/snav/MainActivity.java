@@ -2836,11 +2836,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         final int onSurfaceColor = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
         final int onSurfaceVariantColor = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
         final int outlineVariantColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline);
-        final int primaryColor = themeColor(com.google.android.material.R.attr.colorPrimary, R.color.snav_accent);
+        final int primaryColor = themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_accent);
         final int onPrimaryColor = themeColor(com.google.android.material.R.attr.colorOnPrimary, R.color.snav_on_surface);
         final int primaryContainerColor = themeColor(com.google.android.material.R.attr.colorPrimaryContainer, R.color.snav_switch_primary_container);
         final int onPrimaryContainerColor = themeColor(com.google.android.material.R.attr.colorOnPrimaryContainer, R.color.snav_on_surface);
-        final int errorColor = themeColor(com.google.android.material.R.attr.colorError, R.color.snav_error);
+        final int errorColor = themeColor(androidx.appcompat.R.attr.colorError, R.color.snav_error);
         final int cardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.35f);
         final int activeCardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(cardSurfaceColor, primaryContainerColor, 0.45f);
         final int previewSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.16f);
