@@ -43,6 +43,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.textfield.TextInputLayout;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import androidx.core.widget.NestedScrollView;
@@ -233,8 +234,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	 * manifest's adjustResize behavior.
 	 */
 	private static final class BrowserTab {
-		String title; String url; GeckoSession.SessionState state;
-		BrowserTab(String title, String url, GeckoSession.SessionState state) { this.title = title; this.url = url; this.state = state; }
+		String title;
+		String url;
+		GeckoSession.SessionState state;
+		Bitmap thumbnail;
+		BrowserTab(String title, String url, GeckoSession.SessionState state) {
+			this.title = title;
+			this.url = url;
+			this.state = state;
+		}
 	}
 
 	private void applyImeInsetsWorkaround() {
@@ -1841,6 +1849,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (!isSecureOrigin(pageUrl)) return;
         Uri page = Uri.parse(pageUrl);
         final String iconUrl = new Uri.Builder().scheme("https").encodedAuthority(page.getEncodedAuthority()).path("/favicon.ico").build().toString();
+        image.setTag(iconUrl);
         Bitmap cached = faviconCache.get(iconUrl);
         if (cached != null) { image.setImageTintList(null); image.setImageBitmap(cached); return; }
         if (faviconRequests.contains(iconUrl) || faviconAttempted.contains(iconUrl) || faviconExecutor.isShutdown()) return;
@@ -1881,7 +1890,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                         faviconRequests.remove(iconUrl);
                         faviconAttempted.add(iconUrl);
                         if (isFinishing() || isDestroyed()) return;
-                        if (icon != null) { faviconCache.put(iconUrl, icon); refreshHomeShortcuts(); }
+                        if (icon != null) {
+                            faviconCache.put(iconUrl, icon);
+                            if (iconUrl.equals(image.getTag())) {
+                                image.setImageTintList(null);
+                                image.setImageBitmap(icon);
+                            }
+                            refreshHomeShortcuts();
+                        }
                     }
                 });
             }
@@ -1946,20 +1962,82 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             .putInt("browser_active_tab_v1", activeBrowserTab).apply();
     }
 
+    private Runnable activeTabsRefreshCallback;
+
     private void updateTabCounter() { if (tabCounterButton != null) tabCounterButton.setText(String.valueOf(Math.max(1, browserTabs.size()))); }
 
     private void captureActiveTabState() {
-        if (geckoEngine == null || browserTabs.isEmpty()) return;
+        captureActiveTabState(null);
+    }
+
+    private void captureActiveTabState(Runnable onThumbnailCaptured) {
+        if (geckoEngine == null || browserTabs.isEmpty()
+            || activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()) return;
         geckoEngine.flushSessionState();
         BrowserTab active = browserTabs.get(activeBrowserTab);
         GeckoSession.SessionState state = geckoEngine.getSessionState();
-        if (state != null) active.state = new GeckoSession.SessionState(state);
-        active.url = geckoEngine.getCurrentUri(); active.title = currentPageTitle;
+        String currentUri = geckoEngine.getCurrentUri();
+        if (currentUri != null && !currentUri.isEmpty() && !"about:blank".equals(currentUri)) {
+            if (state != null) active.state = new GeckoSession.SessionState(state);
+            boolean sameUrl = currentUri.equals(active.url);
+            active.url = currentUri;
+            if (currentPageTitle != null && !currentPageTitle.trim().isEmpty()) {
+                active.title = currentPageTitle;
+            } else if (!sameUrl || active.title == null || active.title.trim().isEmpty()
+                || "Nova aba".equals(active.title)) {
+                active.title = domainForAddressBar(currentUri);
+            }
+            captureActiveTabThumbnail(onThumbnailCaptured);
+        }
+    }
+
+    private void captureActiveTabThumbnail(final Runnable onUpdated) {
+        if (activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()) return;
+        final BrowserTab tab = browserTabs.get(activeBrowserTab);
+        if (!hasPageForActions() || readerMode || geckoView == null
+            || geckoView.getWidth() <= 0 || geckoView.getHeight() <= 0) {
+            if (tab.url == null || "about:blank".equals(tab.url)) tab.thumbnail = null;
+            return;
+        }
+        final String expectedUrl = geckoEngine.getCurrentUri();
+        if (expectedUrl == null) return;
+        try {
+            geckoView.capturePixels().accept(
+                raw -> runOnUiThread(() -> {
+                    if (raw == null || raw.isRecycled()) return;
+                    Bitmap compact = createTabThumbnail(raw);
+                    if (compact != raw) raw.recycle();
+                    if (isFinishing() || isDestroyed() || compact == null) return;
+                    if (expectedUrl.equals(tab.url)) {
+                        tab.thumbnail = compact;
+                        if (onUpdated != null) onUpdated.run();
+                    }
+                }),
+                error -> {});
+        } catch (RuntimeException ignored) {}
+    }
+
+    private static Bitmap createTabThumbnail(Bitmap raw) {
+        int srcW = raw.getWidth();
+        int srcH = raw.getHeight();
+        if (srcW <= 0 || srcH <= 0) return null;
+        int cropH = Math.min(srcH, Math.max(1, Math.round(srcW * 1.15f)));
+        int dstW = Math.min(360, srcW);
+        int dstH = Math.max(1, Math.round((float) cropH * dstW / (float) srcW));
+        Bitmap out = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.RGB_565);
+        Canvas canvas = new Canvas(out);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        canvas.drawBitmap(raw, new Rect(0, 0, srcW, cropH), new Rect(0, 0, dstW, dstH), paint);
+        return out;
     }
 
     private void switchBrowserTab(int index) {
         if (geckoEngine == null || index < 0 || index >= browserTabs.size()) return;
-        if (index == activeBrowserTab) { showScreen(browserTabs.get(index).url == null ? 1 : 2); return; }
+        if (index == activeBrowserTab) {
+            BrowserTab same = browserTabs.get(index);
+            showScreen(same.url == null || "about:blank".equals(same.url) ? 1 : 2);
+            return;
+        }
         captureActiveTabState(); activeBrowserTab = index;
         if (extensionManager != null) extensionManager.onPageChanged();
         BrowserTab target = browserTabs.get(index);
@@ -1984,15 +2062,26 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void closeBrowserTab(int index) {
+        if (index < 0 || index >= browserTabs.size()) return;
         if (browserTabs.size() <= 1) {
             exitReaderMode();
             if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
-            BrowserTab only = browserTabs.get(0); only.title = "Nova aba"; only.url = null; only.state = null;
-            currentPageTitle = null; activeBrowserTab = 0; text_barra.setText("Snav Browser"); vazio.setVisibility(View.VISIBLE); if (geckoEngine != null) geckoEngine.loadUri("about:blank", false);
+            BrowserTab only = browserTabs.get(0);
+            only.title = "Nova aba";
+            only.url = null;
+            only.state = null;
+            only.thumbnail = null;
+            currentPageTitle = null;
+            activeBrowserTab = 0;
+            text_barra.setText("Snav Browser");
+            vazio.setVisibility(View.VISIBLE);
+            if (geckoEngine != null) geckoEngine.loadUri("about:blank", false);
+            showScreen(1);
         } else {
             boolean closingActive = index == activeBrowserTab;
             if (closingActive) captureActiveTabState();
-            browserTabs.remove(index);
+            BrowserTab removed = browserTabs.remove(index);
+            if (removed != null) removed.thumbnail = null;
             if (index < activeBrowserTab) activeBrowserTab--;
             else if (closingActive) activeBrowserTab = Math.min(index, browserTabs.size() - 1);
             if (closingActive) {
@@ -2004,10 +2093,39 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 else geckoEngine.loadUri("about:blank", false);
                 currentPageTitle = selected.title;
                 text_barra.setText(domainForAddressBar(selected.url));
-                vazio.setVisibility(selected.url == null || selected.url.isEmpty() || "about:blank".equals(selected.url) ? View.VISIBLE : View.GONE);
+                boolean isBlank = selected.url == null || selected.url.isEmpty() || "about:blank".equals(selected.url);
+                vazio.setVisibility(isBlank ? View.VISIBLE : View.GONE);
+                showScreen(isBlank ? 1 : 2);
             }
         }
-        updateTabCounter(); persistBrowserTabs(); updateTopBar(); showTabsBottomSheet();
+        updateTabCounter();
+        persistBrowserTabs();
+        updateTopBar();
+        if (activeTabsRefreshCallback != null) {
+            activeTabsRefreshCallback.run();
+        } else {
+            showTabsBottomSheet();
+        }
+    }
+
+    private void closeAllBrowserTabs() {
+        exitReaderMode();
+        if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
+        for (BrowserTab tab : browserTabs) {
+            tab.thumbnail = null;
+        }
+        browserTabs.clear();
+        browserTabs.add(new BrowserTab("Nova aba", null, null));
+        currentPageTitle = null;
+        activeBrowserTab = 0;
+        text_barra.setText("Snav Browser");
+        vazio.setVisibility(View.VISIBLE);
+        if (geckoEngine != null) geckoEngine.loadUri("about:blank", false);
+        updateTabCounter();
+        persistBrowserTabs();
+        showScreen(1);
+        if (activePanel != null) activePanel.dismiss();
+        showFeedback("Todas as abas foram fechadas", null, null);
     }
 
     private void performLoadStop() {
@@ -2642,12 +2760,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     /** A normal in-activity destination, preserving the Gecko session beneath it. */
     private final class BrowserPanel {
         final LinearLayout frame = new LinearLayout(MainActivity.this);
+        final com.google.android.material.appbar.MaterialToolbar toolbar;
         Runnable onDismiss;
+        java.util.function.BooleanSupplier backHandler;
         BrowserPanel(String title) {
             frame.setOrientation(LinearLayout.VERTICAL);
             frame.setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface));
             frame.setClickable(true);
-            com.google.android.material.appbar.MaterialToolbar toolbar = new com.google.android.material.appbar.MaterialToolbar(MainActivity.this);
+            toolbar = new com.google.android.material.appbar.MaterialToolbar(MainActivity.this);
             toolbar.setTitle(title);
             toolbar.setNavigationIcon(R.drawable.ms_arrow_back);
             toolbar.setNavigationIconTint(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
@@ -2667,6 +2787,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
         void setOnDismissListener(android.content.DialogInterface.OnDismissListener listener) {
             onDismiss = () -> listener.onDismiss(null);
+        }
+        void setBackHandler(java.util.function.BooleanSupplier handler) {
+            backHandler = handler;
+        }
+        boolean handleBack() {
+            return backHandler != null && backHandler.getAsBoolean();
         }
         void show() {
             if (activePanel != null) activePanel.dismiss();
@@ -2694,30 +2820,652 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void showTabsBottomSheet() {
-        final BrowserPanel sheet = new BrowserPanel("Abas abertas");
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(22), dp(18), dp(22), dp(24));
-        TextView heading = new TextView(this); heading.setText("Abas abertas · " + browserTabs.size()); heading.setTextSize(21); heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD); heading.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface)); root.addView(heading);
-        addLibraryAction(root, "Nova aba", new Runnable() { @Override public void run() { sheet.dismiss(); createBrowserTab(); } });
-        ScrollView scroll = new ScrollView(this); LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); scroll.addView(list); root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        for (int i = 0; i < browserTabs.size(); i++) {
-            final int index = i; final BrowserTab tab = browserTabs.get(i);
-            LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView label = new TextView(this); String name = tab.title == null || tab.title.trim().isEmpty() ? "Nova aba" : tab.title;
-            label.setText((i == activeBrowserTab ? "Aba atual · " : "") + name + "\n" + (tab.url == null ? "Nenhuma página aberta" : domainForAddressBar(tab.url)));
-            label.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface)); label.setTextSize(14); label.setPadding(dp(8), dp(14), dp(8), dp(14));
-            row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-            ImageButton close = new ImageButton(this);
-            close.setImageResource(R.drawable.ms_close);
-            close.setImageTintList(android.content.res.ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant)));
-            close.setBackgroundResource(android.R.drawable.list_selector_background);
-            close.setPadding(dp(12), dp(12), dp(12), dp(12));
-            close.setContentDescription("Fechar " + name);
-            row.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
-            label.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { sheet.dismiss(); switchBrowserTab(index); } });
-            close.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { sheet.dismiss(); closeBrowserTab(index); } });
-            list.addView(row);
+        if (isFinishing() || isDestroyed()) return;
+        if (browserTabs.isEmpty()) {
+            browserTabs.add(new BrowserTab("Nova aba", null, null));
+            activeBrowserTab = 0;
         }
-        sheet.setContentView(root); sheet.show();
+
+        final Runnable[] renderHolder = new Runnable[1];
+        captureActiveTabState(() -> {
+            if (renderHolder[0] != null) renderHolder[0].run();
+        });
+
+        final int surfaceColor = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+        final int surfaceVariantColor = themeColor(com.google.android.material.R.attr.colorSurfaceVariant, R.color.snav_outline);
+        final int onSurfaceColor = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+        final int onSurfaceVariantColor = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        final int outlineVariantColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline);
+        final int primaryColor = themeColor(com.google.android.material.R.attr.colorPrimary, R.color.snav_accent);
+        final int onPrimaryColor = themeColor(com.google.android.material.R.attr.colorOnPrimary, R.color.snav_on_surface);
+        final int primaryContainerColor = themeColor(com.google.android.material.R.attr.colorPrimaryContainer, R.color.snav_switch_primary_container);
+        final int onPrimaryContainerColor = themeColor(com.google.android.material.R.attr.colorOnPrimaryContainer, R.color.snav_on_surface);
+        final int errorColor = themeColor(com.google.android.material.R.attr.colorError, R.color.snav_error);
+        final int cardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.35f);
+        final int activeCardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(cardSurfaceColor, primaryContainerColor, 0.45f);
+        final int previewSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.16f);
+        final int menuCardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.42f);
+        final int inactiveStrokeColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 148);
+        final int dividerColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 108);
+        final int rippleColor = themeColor(android.R.attr.colorControlHighlight, R.color.colorControlHighlight);
+
+        final BrowserPanel sheet = new BrowserPanel("Abas");
+
+        final TextView countBadge = new TextView(this);
+        countBadge.setGravity(Gravity.CENTER);
+        countBadge.setMinWidth(dp(28));
+        countBadge.setMinHeight(dp(26));
+        countBadge.setPadding(dp(8), dp(2), dp(8), dp(2));
+        countBadge.setTextSize(12);
+        countBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        countBadge.setTextColor(onPrimaryContainerColor);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.RECTANGLE);
+        badgeBg.setCornerRadius(dp(8));
+        badgeBg.setColor(primaryContainerColor);
+        badgeBg.setStroke(Math.max(1, dp(1)), androidx.core.graphics.ColorUtils.setAlphaComponent(primaryColor, 110));
+        countBadge.setBackground(badgeBg);
+        androidx.appcompat.widget.Toolbar.LayoutParams badgeParams =
+            new androidx.appcompat.widget.Toolbar.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(26), Gravity.END | Gravity.CENTER_VERTICAL);
+        badgeParams.setMarginEnd(dp(16));
+        sheet.toolbar.addView(countBadge, badgeParams);
+
+        final boolean[] searchMode = new boolean[]{false};
+        final int[] columnCount = new int[]{2};
+
+        final FrameLayout panelRoot = new FrameLayout(this);
+        final LinearLayout mainColumn = new LinearLayout(this);
+        mainColumn.setOrientation(LinearLayout.VERTICAL);
+        panelRoot.addView(mainColumn, new FrameLayout.LayoutParams(-1, -1));
+
+        final LinearLayout searchBarWrap = new LinearLayout(this);
+        searchBarWrap.setOrientation(LinearLayout.VERTICAL);
+        searchBarWrap.setPadding(dp(16), dp(10), dp(16), dp(8));
+        searchBarWrap.setVisibility(View.GONE);
+
+        MaterialCardView searchCard = new MaterialCardView(this);
+        searchCard.setRadius(dp(28));
+        searchCard.setCardElevation(0f);
+        searchCard.setMaxCardElevation(0f);
+        searchCard.setStrokeWidth(Math.max(1, dp(1)));
+        searchCard.setStrokeColor(inactiveStrokeColor);
+        searchCard.setCardBackgroundColor(cardSurfaceColor);
+
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setMinimumHeight(dp(52));
+        searchRow.setPadding(dp(4), 0, dp(4), 0);
+
+        final ImageButton searchBackButton = createTabsIconButton(
+            R.drawable.ms_arrow_back, "Sair da pesquisa em abas", onSurfaceColor, rippleColor);
+        searchRow.addView(searchBackButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        final EditText searchInput = new EditText(this);
+        searchInput.setHint("Pesquisar em abas");
+        searchInput.setHintTextColor(onSurfaceVariantColor);
+        searchInput.setTextColor(onSurfaceColor);
+        searchInput.setTextSize(16);
+        searchInput.setSingleLine(true);
+        searchInput.setBackground(null);
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchInput.setPadding(dp(4), 0, dp(4), 0);
+        searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, dp(48), 1f));
+
+        final ImageButton clearSearchButton = createTabsIconButton(
+            R.drawable.ms_close, "Limpar pesquisa", onSurfaceVariantColor, rippleColor);
+        clearSearchButton.setVisibility(View.GONE);
+        searchRow.addView(clearSearchButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        searchCard.addView(searchRow, new FrameLayout.LayoutParams(-1, -2));
+        searchBarWrap.addView(searchCard, new LinearLayout.LayoutParams(-1, -2));
+        mainColumn.addView(searchBarWrap, new LinearLayout.LayoutParams(-1, -2));
+
+        final NestedScrollView scroll = new NestedScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(dp(16), dp(12), dp(16), dp(96));
+
+        final FrameLayout scrollBody = new FrameLayout(this);
+        final LinearLayout gridContainer = new LinearLayout(this);
+        gridContainer.setOrientation(LinearLayout.VERTICAL);
+        scrollBody.addView(gridContainer, new FrameLayout.LayoutParams(-1, -2));
+
+        final LinearLayout emptySearchState = new LinearLayout(this);
+        emptySearchState.setOrientation(LinearLayout.VERTICAL);
+        emptySearchState.setGravity(Gravity.CENTER);
+        emptySearchState.setPadding(dp(24), dp(48), dp(24), dp(48));
+        emptySearchState.setVisibility(View.GONE);
+
+        ImageView emptyIcon = new ImageView(this);
+        emptyIcon.setImageResource(R.drawable.ms_search);
+        emptyIcon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+        emptyIcon.setAlpha(0.75f);
+        emptyIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        emptySearchState.addView(emptyIcon, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        TextView emptyTitle = new TextView(this);
+        emptyTitle.setText("Nenhum resultado encontrado.");
+        emptyTitle.setTextSize(16);
+        emptyTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        emptyTitle.setTextColor(onSurfaceColor);
+        emptyTitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams emptyTitleParams = new LinearLayout.LayoutParams(-1, -2);
+        emptyTitleParams.topMargin = dp(14);
+        emptySearchState.addView(emptyTitle, emptyTitleParams);
+
+        TextView emptySubtitle = new TextView(this);
+        emptySubtitle.setText("Tente outra pesquisa!");
+        emptySubtitle.setTextSize(14);
+        emptySubtitle.setTextColor(onSurfaceVariantColor);
+        emptySubtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams emptySubParams = new LinearLayout.LayoutParams(-1, -2);
+        emptySubParams.topMargin = dp(4);
+        emptySearchState.addView(emptySubtitle, emptySubParams);
+
+        scrollBody.addView(emptySearchState, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        scroll.addView(scrollBody, new FrameLayout.LayoutParams(-1, -1));
+        mainColumn.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        final LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
+        bottomBar.setGravity(Gravity.CENTER_VERTICAL);
+        bottomBar.setPadding(dp(16), dp(10), dp(16), dp(16));
+        bottomBar.setClipToPadding(false);
+
+        MaterialCardView bottomToolsCard = new MaterialCardView(this);
+        bottomToolsCard.setRadius(dp(16));
+        bottomToolsCard.setCardElevation(dp(2));
+        bottomToolsCard.setMaxCardElevation(dp(2));
+        bottomToolsCard.setStrokeWidth(Math.max(1, dp(1)));
+        bottomToolsCard.setStrokeColor(inactiveStrokeColor);
+        bottomToolsCard.setCardBackgroundColor(cardSurfaceColor);
+
+        LinearLayout bottomToolsRow = new LinearLayout(this);
+        bottomToolsRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomToolsRow.setGravity(Gravity.CENTER_VERTICAL);
+        bottomToolsRow.setPadding(dp(4), dp(2), dp(4), dp(2));
+
+        final ImageButton searchTabsButton = createTabsIconButton(
+            R.drawable.ms_search, "Pesquisar em abas", onSurfaceColor, rippleColor);
+        bottomToolsRow.addView(searchTabsButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        View toolsDivider = new View(this);
+        toolsDivider.setBackgroundColor(dividerColor);
+        LinearLayout.LayoutParams toolsDivParams = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(24));
+        toolsDivParams.setMargins(dp(2), 0, dp(2), 0);
+        bottomToolsRow.addView(toolsDivider, toolsDivParams);
+
+        final ImageButton moreTabsButton = createTabsIconButton(
+            R.drawable.ms_more_vert, "Mais opções de abas", onSurfaceColor, rippleColor);
+        bottomToolsRow.addView(moreTabsButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        bottomToolsCard.addView(bottomToolsRow, new FrameLayout.LayoutParams(-2, -2));
+        bottomBar.addView(bottomToolsCard, new LinearLayout.LayoutParams(-2, -2));
+
+        View bottomSpacer = new View(this);
+        bottomSpacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        bottomBar.addView(bottomSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        final FloatingActionButton newTabFab = new FloatingActionButton(this);
+        newTabFab.setImageResource(R.drawable.ms_add);
+        newTabFab.setCustomSize(dp(56));
+        newTabFab.setBackgroundTintList(ColorStateList.valueOf(primaryColor));
+        newTabFab.setImageTintList(ColorStateList.valueOf(onPrimaryColor));
+        newTabFab.setRippleColor(ColorStateList.valueOf(rippleColor));
+        newTabFab.setCompatElevation(dp(3));
+        newTabFab.setContentDescription("Nova aba");
+        bottomBar.addView(newTabFab, new LinearLayout.LayoutParams(-2, -2));
+
+        FrameLayout.LayoutParams bottomBarParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        panelRoot.addView(bottomBar, bottomBarParams);
+
+        final FrameLayout overflowOverlay = new FrameLayout(this);
+        overflowOverlay.setVisibility(View.GONE);
+        overflowOverlay.setClickable(true);
+        overflowOverlay.setFocusable(true);
+        overflowOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        overflowOverlay.setOnClickListener(v -> overflowOverlay.setVisibility(View.GONE));
+
+        final MaterialCardView overflowMenuCard = new MaterialCardView(this);
+        overflowMenuCard.setRadius(dp(16));
+        overflowMenuCard.setCardElevation(dp(6));
+        overflowMenuCard.setMaxCardElevation(dp(6));
+        overflowMenuCard.setStrokeWidth(Math.max(1, dp(1)));
+        overflowMenuCard.setStrokeColor(inactiveStrokeColor);
+        overflowMenuCard.setCardBackgroundColor(menuCardSurfaceColor);
+        overflowMenuCard.setClickable(true);
+
+        final LinearLayout overflowMenuList = new LinearLayout(this);
+        overflowMenuList.setOrientation(LinearLayout.VERTICAL);
+        overflowMenuList.setMinimumWidth(dp(224));
+        overflowMenuList.setPadding(0, dp(6), 0, dp(6));
+        overflowMenuCard.addView(overflowMenuList, new FrameLayout.LayoutParams(-1, -2));
+
+        FrameLayout.LayoutParams overflowCardParams =
+            new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        overflowCardParams.setMarginStart(dp(16));
+        overflowCardParams.bottomMargin = dp(80);
+        overflowOverlay.addView(overflowMenuCard, overflowCardParams);
+        panelRoot.addView(overflowOverlay, new FrameLayout.LayoutParams(-1, -1));
+
+        final Runnable hideKeyboard = () -> {
+            searchInput.clearFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        };
+
+        final Runnable triggerNewTab = () -> {
+            overflowOverlay.setVisibility(View.GONE);
+            if (browserTabs.size() >= 12) {
+                Toast.makeText(MainActivity.this, "Você pode abrir até 12 abas", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            hideKeyboard.run();
+            sheet.dismiss();
+            createBrowserTab();
+        };
+
+        final Runnable renderTabs = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            int totalTabs = Math.max(1, browserTabs.size());
+            countBadge.setText(String.valueOf(totalTabs));
+            countBadge.setContentDescription(totalTabs == 1 ? "1 aba aberta" : totalTabs + " abas abertas");
+
+            String rawQuery = searchInput.getText() == null ? "" : searchInput.getText().toString();
+            clearSearchButton.setVisibility(searchMode[0] && rawQuery.length() > 0 ? View.VISIBLE : View.GONE);
+
+            gridContainer.removeAllViews();
+
+            if (searchMode[0]) {
+                String query = rawQuery.trim().toLowerCase(Locale.ROOT);
+                if (query.isEmpty()) {
+                    emptySearchState.setVisibility(View.GONE);
+                    return;
+                }
+                List<Integer> matchedIndices = new ArrayList<>();
+                for (int i = 0; i < browserTabs.size(); i++) {
+                    BrowserTab tab = browserTabs.get(i);
+                    String titleText = tabDisplayTitle(tab).toLowerCase(Locale.ROOT);
+                    String rawUrl = tab.url == null ? "" : tab.url.toLowerCase(Locale.ROOT);
+                    String domainText = tabDisplaySubtitle(tab).toLowerCase(Locale.ROOT);
+                    if (titleText.contains(query) || rawUrl.contains(query) || domainText.contains(query)) {
+                        matchedIndices.add(i);
+                    }
+                }
+                if (matchedIndices.isEmpty()) {
+                    emptySearchState.setVisibility(View.VISIBLE);
+                    return;
+                }
+                emptySearchState.setVisibility(View.GONE);
+                populateTabCardsGrid(gridContainer, matchedIndices, columnCount[0],
+                    cardSurfaceColor, activeCardSurfaceColor, previewSurfaceColor,
+                    primaryColor, inactiveStrokeColor, onSurfaceColor, onSurfaceVariantColor,
+                    rippleColor, index -> {
+                        hideKeyboard.run();
+                        sheet.dismiss();
+                        switchBrowserTab(index);
+                    });
+            } else {
+                emptySearchState.setVisibility(View.GONE);
+                List<Integer> allIndices = new ArrayList<>(browserTabs.size());
+                for (int i = 0; i < browserTabs.size(); i++) {
+                    allIndices.add(i);
+                }
+                populateTabCardsGrid(gridContainer, allIndices, columnCount[0],
+                    cardSurfaceColor, activeCardSurfaceColor, previewSurfaceColor,
+                    primaryColor, inactiveStrokeColor, onSurfaceColor, onSurfaceVariantColor,
+                    rippleColor, index -> {
+                        sheet.dismiss();
+                        switchBrowserTab(index);
+                    });
+            }
+        };
+        renderHolder[0] = renderTabs;
+
+        final Runnable enterSearchMode = () -> {
+            overflowOverlay.setVisibility(View.GONE);
+            searchMode[0] = true;
+            sheet.toolbar.setVisibility(View.GONE);
+            bottomBar.setVisibility(View.GONE);
+            scroll.setPadding(dp(16), dp(8), dp(16), dp(24));
+            searchBarWrap.setVisibility(View.VISIBLE);
+            searchInput.setText("");
+            renderTabs.run();
+            searchInput.requestFocus();
+            searchInput.post(() -> {
+                if (isFinishing() || isDestroyed() || !searchInput.isShown()) return;
+                android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(searchInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                }
+            });
+        };
+
+        final Runnable exitSearchMode = () -> {
+            if (!searchMode[0]) return;
+            searchMode[0] = false;
+            hideKeyboard.run();
+            searchInput.setText("");
+            searchBarWrap.setVisibility(View.GONE);
+            sheet.toolbar.setVisibility(View.VISIBLE);
+            bottomBar.setVisibility(View.VISIBLE);
+            scroll.setPadding(dp(16), dp(12), dp(16), dp(96));
+            renderTabs.run();
+        };
+
+        searchTabsButton.setOnClickListener(v -> enterSearchMode.run());
+        searchBackButton.setOnClickListener(v -> exitSearchMode.run());
+        clearSearchButton.setOnClickListener(v -> {
+            searchInput.setText("");
+            searchInput.requestFocus();
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (searchMode[0]) renderTabs.run();
+            }
+        });
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                hideKeyboard.run();
+                return true;
+            }
+            return false;
+        });
+
+        newTabFab.setOnClickListener(v -> triggerNewTab.run());
+
+        moreTabsButton.setOnClickListener(v -> {
+            if (overflowOverlay.getVisibility() == View.VISIBLE) {
+                overflowOverlay.setVisibility(View.GONE);
+                return;
+            }
+            overflowMenuList.removeAllViews();
+            addTabsOverflowRow(overflowMenuList, R.drawable.ms_add, "Nova aba",
+                onSurfaceColor, onSurfaceVariantColor, rippleColor, triggerNewTab);
+            if (browserTabs.size() > 1) {
+                addMenuCardDivider(overflowMenuList, dividerColor);
+                addTabsOverflowRow(overflowMenuList, R.drawable.ms_close, "Fechar aba atual",
+                    onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
+                        overflowOverlay.setVisibility(View.GONE);
+                        closeBrowserTab(activeBrowserTab);
+                    });
+            }
+            addMenuCardDivider(overflowMenuList, dividerColor);
+            addTabsOverflowRow(overflowMenuList, R.drawable.ms_delete, "Fechar todas as abas",
+                errorColor, errorColor, rippleColor, () -> {
+                    overflowOverlay.setVisibility(View.GONE);
+                    hideKeyboard.run();
+                    closeAllBrowserTabs();
+                });
+            overflowOverlay.setVisibility(View.VISIBLE);
+        });
+
+        panelRoot.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int availableWidth = right - left;
+            if (availableWidth <= 0) return;
+            int desiredColumns = availableWidth >= dp(560) ? 3 : 2;
+            if (desiredColumns != columnCount[0]) {
+                columnCount[0] = desiredColumns;
+                renderTabs.run();
+            }
+        });
+
+        final Runnable refreshCallback = renderTabs;
+        activeTabsRefreshCallback = refreshCallback;
+
+        sheet.setBackHandler(() -> {
+            if (overflowOverlay.getVisibility() == View.VISIBLE) {
+                overflowOverlay.setVisibility(View.GONE);
+                return true;
+            }
+            if (searchMode[0]) {
+                exitSearchMode.run();
+                return true;
+            }
+            return false;
+        });
+        sheet.setOnDismissListener(dialog -> {
+            if (activeTabsRefreshCallback == refreshCallback) {
+                activeTabsRefreshCallback = null;
+            }
+            hideKeyboard.run();
+        });
+
+        renderTabs.run();
+        sheet.setContentView(panelRoot);
+        sheet.show();
+    }
+
+    private interface IntConsumerAction {
+        void accept(int index);
+    }
+
+    private static String tabDisplayTitle(BrowserTab tab) {
+        if (tab == null || tab.title == null || tab.title.trim().isEmpty()) {
+            return "Nova aba";
+        }
+        return tab.title.trim();
+    }
+
+    private String tabDisplaySubtitle(BrowserTab tab) {
+        if (tab == null || tab.url == null || tab.url.isEmpty() || "about:blank".equals(tab.url)) {
+            return "Nova aba";
+        }
+        return domainForAddressBar(tab.url);
+    }
+
+    private ImageButton createTabsIconButton(int iconRes, String contentDesc, int tintColor, int rippleColor) {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(iconRes);
+        button.setImageTintList(ColorStateList.valueOf(tintColor));
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        button.setPadding(dp(12), dp(12), dp(12), dp(12));
+        button.setContentDescription(contentDesc);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask));
+        return button;
+    }
+
+    private void addTabsOverflowRow(LinearLayout parent, int iconRes, String label,
+        int labelColor, int iconColor, int rippleColor, final Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        row.setPadding(dp(16), dp(12), dp(20), dp(12));
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.RECTANGLE);
+        mask.setColor(Color.WHITE);
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setContentDescription(label);
+        row.setOnClickListener(v -> action.run());
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setImageTintList(ColorStateList.valueOf(iconColor));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextSize(14);
+        text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        text.setTextColor(labelColor);
+        text.setMaxLines(1);
+        text.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        textParams.setMarginStart(dp(14));
+        row.addView(text, textParams);
+
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void populateTabCardsGrid(LinearLayout gridContainer, List<Integer> tabIndices, int columns,
+        int cardSurfaceColor, int activeCardSurfaceColor, int previewSurfaceColor,
+        int primaryColor, int inactiveStrokeColor, int onSurfaceColor, int onSurfaceVariantColor,
+        int rippleColor, final IntConsumerAction onSelectTab) {
+        int safeColumns = Math.max(2, columns);
+        int gap = dp(12);
+        for (int pos = 0; pos < tabIndices.size(); pos += safeColumns) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+            if (pos + safeColumns < tabIndices.size()) {
+                rowParams.bottomMargin = gap;
+            }
+            for (int col = 0; col < safeColumns; col++) {
+                LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (col > 0) cellParams.setMarginStart(gap);
+                int itemIdx = pos + col;
+                if (itemIdx < tabIndices.size()) {
+                    int tabIndex = tabIndices.get(itemIdx);
+                    MaterialCardView card = createTabCardView(tabIndex, cardSurfaceColor,
+                        activeCardSurfaceColor, previewSurfaceColor, primaryColor,
+                        inactiveStrokeColor, onSurfaceColor, onSurfaceVariantColor,
+                        rippleColor, onSelectTab);
+                    row.addView(card, cellParams);
+                } else {
+                    View spacer = new View(this);
+                    spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+                    if (col > 0) {
+                        ((LinearLayout.LayoutParams) spacer.getLayoutParams()).setMarginStart(gap);
+                    }
+                }
+            }
+            gridContainer.addView(row, rowParams);
+        }
+    }
+
+    private MaterialCardView createTabCardView(final int tabIndex, int cardSurfaceColor,
+        int activeCardSurfaceColor, int previewSurfaceColor, int primaryColor,
+        int inactiveStrokeColor, int onSurfaceColor, int onSurfaceVariantColor,
+        int rippleColor, final IntConsumerAction onSelectTab) {
+        final BrowserTab tab = browserTabs.get(tabIndex);
+        final boolean isActive = tabIndex == activeBrowserTab;
+        final boolean isBlankTab = tab.url == null || tab.url.isEmpty() || "about:blank".equals(tab.url);
+        final String displayTitle = tabDisplayTitle(tab);
+        final String displaySubtitle = tabDisplaySubtitle(tab);
+
+        MaterialCardView card = new MaterialCardView(this);
+        card.setRadius(dp(16));
+        card.setCardElevation(0f);
+        card.setMaxCardElevation(0f);
+        card.setStrokeWidth(isActive ? dp(2) : Math.max(1, dp(1)));
+        card.setStrokeColor(isActive ? primaryColor : inactiveStrokeColor);
+        card.setCardBackgroundColor(isActive ? activeCardSurfaceColor : cardSurfaceColor);
+        card.setRippleColor(ColorStateList.valueOf(rippleColor));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setContentDescription((isActive ? "Aba atual, " : "Aba, ") + displayTitle + ", " + displaySubtitle);
+        card.setOnClickListener(v -> onSelectTab.accept(tabIndex));
+
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setMinimumHeight(dp(48));
+        header.setPadding(dp(12), 0, 0, 0);
+
+        ImageView favicon = new ImageView(this);
+        favicon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        favicon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (isBlankTab) {
+            favicon.setImageResource(R.drawable.ms_tab);
+            favicon.setImageTintList(ColorStateList.valueOf(isActive ? primaryColor : onSurfaceVariantColor));
+        } else {
+            favicon.setImageResource(R.drawable.ms_language);
+            favicon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+            bindFavicon(favicon, tab.url);
+        }
+        header.addView(favicon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        TextView titleView = new TextView(this);
+        titleView.setText(displayTitle);
+        titleView.setTextSize(13);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTextColor(onSurfaceColor);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        titleParams.setMarginStart(dp(8));
+        header.addView(titleView, titleParams);
+
+        ImageButton closeBtn = new ImageButton(this);
+        closeBtn.setImageResource(R.drawable.ms_close);
+        closeBtn.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+        closeBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        closeBtn.setPadding(dp(15), dp(15), dp(15), dp(15));
+        closeBtn.setContentDescription("Fechar " + displayTitle);
+        GradientDrawable closeMask = new GradientDrawable();
+        closeMask.setShape(GradientDrawable.OVAL);
+        closeMask.setColor(Color.WHITE);
+        closeBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), null, closeMask));
+        closeBtn.setOnClickListener(v -> closeBrowserTab(tabIndex));
+        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        inner.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        MaterialCardView previewFrame = new MaterialCardView(this);
+        previewFrame.setRadius(dp(12));
+        previewFrame.setCardElevation(0f);
+        previewFrame.setMaxCardElevation(0f);
+        previewFrame.setStrokeWidth(0);
+        previewFrame.setCardBackgroundColor(previewSurfaceColor);
+        previewFrame.setClickable(false);
+        previewFrame.setFocusable(false);
+        previewFrame.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+
+        if (tab.thumbnail != null && !tab.thumbnail.isRecycled() && !isBlankTab) {
+            ImageView previewImg = new ImageView(this);
+            previewImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            previewImg.setImageBitmap(tab.thumbnail);
+            previewFrame.addView(previewImg, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            LinearLayout placeholder = new LinearLayout(this);
+            placeholder.setOrientation(LinearLayout.VERTICAL);
+            placeholder.setGravity(Gravity.CENTER);
+            placeholder.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+            ImageView previewIcon = new ImageView(this);
+            previewIcon.setImageResource(isBlankTab ? R.drawable.ms_tab : R.drawable.ms_language);
+            previewIcon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+            previewIcon.setAlpha(0.72f);
+            placeholder.addView(previewIcon, new LinearLayout.LayoutParams(dp(28), dp(28)));
+
+            TextView domainLabel = new TextView(this);
+            domainLabel.setText(displaySubtitle);
+            domainLabel.setTextSize(12);
+            domainLabel.setTextColor(onSurfaceVariantColor);
+            domainLabel.setGravity(Gravity.CENTER);
+            domainLabel.setMaxLines(1);
+            domainLabel.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams domainParams = new LinearLayout.LayoutParams(-1, -2);
+            domainParams.topMargin = dp(8);
+            placeholder.addView(domainLabel, domainParams);
+
+            previewFrame.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
+        }
+
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, dp(138));
+        previewParams.setMargins(dp(4), 0, dp(4), dp(4));
+        inner.addView(previewFrame, previewParams);
+
+        card.addView(inner, new FrameLayout.LayoutParams(-1, -2));
+        return card;
     }
 
     private void addLibraryAction(LinearLayout parent, String label, final Runnable action) {
@@ -4246,7 +4994,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	
 	@Override
 	public void onBackPressed() {
-        if (activePanel != null) { activePanel.dismiss(); return; }
+        if (activePanel != null) {
+            if (activePanel.handleBack()) return;
+            activePanel.dismiss();
+            return;
+        }
         if (tela3.getVisibility() == View.VISIBLE) {
             returnFromTools();
             return;

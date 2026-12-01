@@ -255,4 +255,193 @@ public class BrowserChromeRegressionTest {
             });
         }
     }
+
+    private static View findVisibleByDescription(View view, String expectedDescription) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return null;
+        CharSequence desc = view.getContentDescription();
+        if (desc != null && expectedDescription.equals(desc.toString())) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View match = findVisibleByDescription(group.getChildAt(i), expectedDescription);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    private static android.widget.EditText findVisibleEditTextByHint(View view, String expectedHint) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return null;
+        if (view instanceof android.widget.EditText) {
+            CharSequence hint = ((android.widget.EditText) view).getHint();
+            if (hint != null && expectedHint.equals(hint.toString())) {
+                return (android.widget.EditText) view;
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                android.widget.EditText match = findVisibleEditTextByHint(group.getChildAt(i), expectedHint);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    private static com.google.android.material.card.MaterialCardView enclosingCard(View view) {
+        View current = view;
+        while (current != null) {
+            if (current instanceof com.google.android.material.card.MaterialCardView && current.isClickable()) {
+                return (com.google.android.material.card.MaterialCardView) current;
+            }
+            current = current.getParent() instanceof View ? (View) current.getParent() : null;
+        }
+        return null;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void seedBrowserTabsForTest(MainActivity activity) {
+        try {
+            java.util.List tabs = (java.util.List) field(activity, "browserTabs");
+            tabs.clear();
+            Class<?> tabClass = null;
+            for (Class<?> declared : MainActivity.class.getDeclaredClasses()) {
+                if ("BrowserTab".equals(declared.getSimpleName())) {
+                    tabClass = declared;
+                    break;
+                }
+            }
+            assertNotNull(tabClass);
+            java.lang.reflect.Constructor<?> ctor = tabClass.getDeclaredConstructor(
+                String.class, String.class, org.mozilla.geckoview.GeckoSession.SessionState.class);
+            ctor.setAccessible(true);
+            tabs.add(ctor.newInstance("YouTube", "https://m.youtube.com", null));
+            tabs.add(ctor.newInstance("GitHub", "https://github.com", null));
+            java.lang.reflect.Field activeField = MainActivity.class.getDeclaredField("activeBrowserTab");
+            activeField.setAccessible(true);
+            activeField.setInt(activity, 1);
+        } catch (Exception error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static void openTabs(MainActivity activity) {
+        try {
+            java.lang.reflect.Method method = MainActivity.class.getDeclaredMethod("showTabsBottomSheet");
+            method.setAccessible(true);
+            method.invoke(activity);
+        } catch (Exception error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    @Test public void tabsPanelUsesTraditionalMd3CardsSearchAndOnlySnavActions() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                seedBrowserTabsForTest(activity);
+                openTabs(activity);
+
+                ViewGroup host = activity.findViewById(R.id.snav_snackbar_host);
+                assertEquals(2, host.getChildCount());
+                View panel = host.getChildAt(1);
+
+                assertNotNull(findVisibleText(panel, "Abas"));
+                assertNotNull(findVisibleText(panel, "2"));
+                android.widget.TextView ytTitle = findVisibleText(panel, "YouTube");
+                android.widget.TextView ghTitle = findVisibleText(panel, "GitHub");
+                assertNotNull(ytTitle);
+                assertNotNull(ghTitle);
+
+                com.google.android.material.card.MaterialCardView ytCard = enclosingCard(ytTitle);
+                com.google.android.material.card.MaterialCardView ghCard = enclosingCard(ghTitle);
+                assertNotNull(ytCard);
+                assertNotNull(ghCard);
+                assertTrue("Aba ativa deve ter borda MD3 destacada",
+                    ghCard.getStrokeWidth() > ytCard.getStrokeWidth());
+
+                assertNotNull(findVisibleByDescription(panel, "Pesquisar em abas"));
+                assertNotNull(findVisibleByDescription(panel, "Mais opções de abas"));
+                assertNotNull(findVisibleByDescription(panel, "Nova aba"));
+
+                for (String unsupported : new String[]{
+                    "Abas privadas", "Grupos de abas", "Abas sincronizadas", "Você está protegido"
+                }) {
+                    assertNull("Elemento inexistente no Snav não deve aparecer: " + unsupported,
+                        findVisibleText(panel, unsupported));
+                }
+
+                // Menu de opções das abas (⋮) contém apenas funções existentes do Snav
+                View moreBtn = findVisibleByDescription(panel, "Mais opções de abas");
+                assertNotNull(moreBtn);
+                moreBtn.performClick();
+                assertNotNull(findVisibleText(panel, "Nova aba"));
+                assertNotNull(findVisibleText(panel, "Fechar aba atual"));
+                assertNotNull(findVisibleText(panel, "Fechar todas as abas"));
+                for (String unsupportedMenu : new String[]{
+                    "Selecionar abas", "Selecionar tudo", "Fechadas recentemente", "Configurações de abas"
+                }) {
+                    assertNull("Item inexistente no Snav não deve estar no menu de abas: " + unsupportedMenu,
+                        findVisibleText(panel, unsupportedMenu));
+                }
+
+                // Voltar fecha o menu de opções mantendo o painel de abas aberto
+                activity.onBackPressed();
+                assertEquals(2, host.getChildCount());
+                assertNull(findVisibleText(panel, "Fechar todas as abas"));
+
+                // Pesquisa em abas filtra em tempo real e trata estado vazio
+                View searchBtn = findVisibleByDescription(panel, "Pesquisar em abas");
+                assertNotNull(searchBtn);
+                searchBtn.performClick();
+
+                android.widget.EditText searchInput = findVisibleEditTextByHint(panel, "Pesquisar em abas");
+                assertNotNull(searchInput);
+                assertNull(findVisibleByDescription(panel, "Limpar pesquisa"));
+                assertNull(findVisibleText(panel, "Nenhum resultado encontrado."));
+
+                searchInput.setText("you");
+                assertNotNull(findVisibleText(panel, "YouTube"));
+                assertNull(findVisibleText(panel, "GitHub"));
+                View clearBtn = findVisibleByDescription(panel, "Limpar pesquisa");
+                assertNotNull(clearBtn);
+
+                searchInput.setText("inexistente");
+                assertNotNull(findVisibleText(panel, "Nenhum resultado encontrado."));
+                assertNotNull(findVisibleText(panel, "Tente outra pesquisa!"));
+
+                clearBtn.performClick();
+                assertEquals("", searchInput.getText().toString());
+                assertNull(findVisibleText(panel, "Nenhum resultado encontrado."));
+
+                // Voltar sai do modo de pesquisa restaurando a grade de abas
+                activity.onBackPressed();
+                assertEquals(2, host.getChildCount());
+                assertNotNull(findVisibleText(panel, "YouTube"));
+                assertNotNull(findVisibleText(panel, "GitHub"));
+
+                // Fechar uma aba atualiza a grade no lugar sem recriar o painel
+                View closeYt = findVisibleByDescription(panel, "Fechar YouTube");
+                assertNotNull(closeYt);
+                closeYt.performClick();
+                assertEquals(2, host.getChildCount());
+                assertNull(findVisibleText(panel, "YouTube"));
+                assertNotNull(findVisibleText(panel, "GitHub"));
+                assertNotNull(findVisibleText(panel, "1"));
+
+                // Fechar todas as abas limpa a sessão para uma Nova aba e retorna à tela inicial
+                View moreAfterClose = findVisibleByDescription(panel, "Mais opções de abas");
+                assertNotNull(moreAfterClose);
+                moreAfterClose.performClick();
+                assertNull(findVisibleText(panel, "Fechar aba atual"));
+                View closeAllRow = clickableAncestor(findVisibleText(panel, "Fechar todas as abas"));
+                assertNotNull(closeAllRow);
+                closeAllRow.performClick();
+
+                assertEquals(1, host.getChildCount());
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.tela1).getVisibility());
+                java.util.List<?> remainingTabs = (java.util.List<?>) field(activity, "browserTabs");
+                assertEquals(1, remainingTabs.size());
+            });
+        }
+    }
 }
