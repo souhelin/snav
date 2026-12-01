@@ -1732,8 +1732,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
             if (canExpand) {
                 MaterialButton expandButton = new MaterialButton(
-                    this, null, com.google.android.material.R.attr.borderlessButtonStyle);
+                    this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
                 expandButton.setTag("shortcuts_expand_toggle");
+                expandButton.setStrokeWidth(0);
+                expandButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.TRANSPARENT));
                 expandButton.setAllCaps(false);
                 expandButton.setMinHeight(dp(48));
                 expandButton.setCornerRadius(dp(24));
@@ -1775,7 +1777,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             emptyRow.addView(hint, hintParams);
 
             MaterialButton addSiteButton = new MaterialButton(
-                this, null, com.google.android.material.R.attr.borderlessButtonStyle);
+                this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            addSiteButton.setStrokeWidth(0);
+            addSiteButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.TRANSPARENT));
             addSiteButton.setText("Adicionar");
             addSiteButton.setAllCaps(false);
             addSiteButton.setMinHeight(dp(48));
