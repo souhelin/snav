@@ -167,6 +167,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private final ArrayList<BrowserTab> browserTabs = new ArrayList<>();
 	private int activeBrowserTab = 0;
 	private TextView tabCounterButton;
+	private View homeTopBar;
+	private View homeTabsButton;
+	private ImageButton homeMenuButton;
+	private ImageButton clearSearchButton;
+	private MaterialButton homePrivacyButton;
+	private boolean homeWallpaperPhotoActive = false;
+	private boolean homeShortcutsExpanded = false;
 	private static final String STATE_BROWSER_TABS = "snav_browser_tabs";
 	private static final String STATE_ACTIVE_TAB = "snav_active_tab";
 	private TimerTask time;
@@ -320,10 +327,19 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		checkbox_brilho = findViewById(R.id.checkbox_brilho);
 		checkbox_wallpaper = findViewById(R.id.checkbox_wallpaper);
 		homeShortcuts = findViewById(R.id.home_shortcuts);
+		homeTopBar = findViewById(R.id.home_top_bar);
+		homeTabsButton = findViewById(R.id.button_home_tabs);
+		tabCounterButton = findViewById(R.id.text_home_tab_count);
+		homeMenuButton = findViewById(R.id.button_home_menu);
+		clearSearchButton = findViewById(R.id.button_clear_search);
+		homePrivacyButton = findViewById(R.id.button_home_privacy);
 		checkbox_javascript2 = findViewById(R.id.checkbox_javascript2);
 		text5 = findViewById(R.id.text5);
 		Dados = getSharedPreferences("Dados", Activity.MODE_PRIVATE);
 		browserLibraryStore = new BrowserLibraryStore(this);
+		updateTabCounter();
+		updateHomeBackdropContrast(false);
+		updateHomePrivacyPill();
 
 		checkbox_wallpaper.setChecked(Dados.getBoolean("wallpaper_enabled", true));
 		checkbox_wallpaper.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -335,7 +351,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				} else {
                     findViewById(R.id.wallpaper_credit).setVisibility(View.GONE);
 					tela1.setBackgroundColor(themeColor(android.R.attr.colorBackground, R.color.snav_background));
-					text_icon.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+					updateHomeBackdropContrast(false);
 				}
 			}
 		});
@@ -361,6 +377,34 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		edittext1.setOnClickListener(new View.OnClickListener() {
 			@Override public void onClick(View view) { showSearchKeyboard(); }
 		});
+		edittext1.setOnEditorActionListener((view, actionId, event) -> {
+			boolean enterKey = event != null
+				&& event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+				&& event.getAction() == KeyEvent.ACTION_DOWN;
+			if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+				|| actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO
+				|| actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+				|| enterKey) {
+				submitSearch();
+				return true;
+			}
+			return false;
+		});
+		edittext1.addTextChangedListener(new TextWatcher() {
+			@Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+			@Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+			@Override public void afterTextChanged(Editable s) {
+				if (clearSearchButton != null) {
+					clearSearchButton.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+				}
+			}
+		});
+		if (clearSearchButton != null) {
+			clearSearchButton.setOnClickListener(view -> {
+				edittext1.setText("");
+				openSearchScreen();
+			});
+		}
 
 		ImageView searchAction = findViewById(R.id.image_search_action);
 		if (searchAction != null) {
@@ -370,6 +414,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					submitSearch();
 				}
 			});
+		}
+		if (homeTabsButton != null) {
+			homeTabsButton.setOnClickListener(view -> showTabsBottomSheet());
+		}
+		if (homePrivacyButton != null) {
+			homePrivacyButton.setOnClickListener(view -> openPrivacyToolsPanel());
 		}
 		
 		linear_b.setOnClickListener(new View.OnClickListener() {
@@ -1580,100 +1630,255 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         pageErrorView = error;
     }
 
+    private static final class HomeShortcutItem {
+        final BrowserLibraryStore.Entry entry;
+        final boolean pinned;
+
+        HomeShortcutItem(BrowserLibraryStore.Entry entry, boolean pinned) {
+            this.entry = entry;
+            this.pinned = pinned;
+        }
+    }
+
     private void refreshHomeShortcuts() {
         if (homeShortcuts == null || browserLibraryStore == null) return;
         homeShortcuts.removeAllViews();
+        View card = (View) homeShortcuts.getParent();
         boolean visible = Dados.getBoolean("home_shortcuts_visible", true);
-        ((View) homeShortcuts.getParent()).setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (!visible) return;
+        if (!visible) {
+            card.setVisibility(View.GONE);
+            return;
+        }
+        boolean showPinned = Dados.getBoolean("home_show_pinned", true);
+        boolean showRecent = Dados.getBoolean("home_show_recent", true);
+        if (!showPinned && !showRecent) {
+            card.setVisibility(View.GONE);
+            return;
+        }
+
         List<BrowserLibraryStore.Entry> pinned = browserLibraryStore.getPinned();
         List<BrowserLibraryStore.Entry> recent = browserLibraryStore.getHistory();
-        if (Dados.getBoolean("home_show_pinned", true) && !pinned.isEmpty()) addShortcutSection("Fixados", pinned, true);
-        else if (Dados.getBoolean("home_show_pinned", true)) {
-            TextView hint = new TextView(this);
-            hint.setText("Para fixar até 4 páginas, use o menu ou mantenha um recente pressionado");
-            hint.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-            hint.setTextSize(12);
-            hint.setGravity(Gravity.CENTER);
-            homeShortcuts.addView(hint);
+        ArrayList<HomeShortcutItem> items = new ArrayList<>();
+        HashSet<String> seenUrls = new HashSet<>();
+        if (showPinned) {
+            for (BrowserLibraryStore.Entry entry : pinned) {
+                items.add(new HomeShortcutItem(entry, true));
+                seenUrls.add(entry.url);
+            }
         }
-        if (Dados.getBoolean("home_show_recent", true) && !recent.isEmpty()) addShortcutSection("Recentes", recent, false);
-        ((View) homeShortcuts.getParent()).setVisibility(homeShortcuts.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+        if (showRecent) {
+            for (BrowserLibraryStore.Entry entry : recent) {
+                if (seenUrls.add(entry.url)) {
+                    items.add(new HomeShortcutItem(entry, false));
+                    if (items.size() >= 12) break;
+                }
+            }
+        }
+
+        int surfaceColor = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+        int onSurfaceColor = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+        int onSurfaceVariantColor = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        int outlineVariantColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline);
+        int primaryColor = themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_primary);
+        int primaryContainerColor = themeColor(com.google.android.material.R.attr.colorPrimaryContainer, R.color.snav_switch_primary_container);
+        int rippleColor = themeColor(android.R.attr.colorControlHighlight, R.color.colorControlHighlight);
+        int tileSurfaceColor = com.google.android.material.color.MaterialColors.layer(surfaceColor, onSurfaceColor, 0.05f);
+
+        if (!items.isEmpty()) {
+            LinearLayout headerRow = new LinearLayout(this);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+            headerRow.setPadding(dp(6), 0, 0, dp(4));
+
+            TextView heading = new TextView(this);
+            heading.setText("Atalhos");
+            heading.setTextSize(13);
+            heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            heading.setTextColor(onSurfaceVariantColor);
+            headerRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            ImageButton optionsButton = createTabsIconButton(
+                R.drawable.ms_more_horiz, "Opções de atalhos", onSurfaceVariantColor, rippleColor);
+            optionsButton.setPadding(dp(14), dp(14), dp(14), dp(14));
+            optionsButton.setOnClickListener(v -> showShortcutMenu(null, false));
+            headerRow.addView(optionsButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            homeShortcuts.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
+
+            final int collapsedLimit = 8;
+            boolean canExpand = items.size() > collapsedLimit;
+            if (!canExpand) homeShortcutsExpanded = false;
+            int displayCount = (canExpand && homeShortcutsExpanded)
+                ? items.size() : Math.min(items.size(), collapsedLimit);
+            int rowCount = (displayCount + 3) / 4;
+
+            for (int r = 0; r < rowCount; r++) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+                if (r > 0) rowParams.topMargin = dp(6);
+                homeShortcuts.addView(row, rowParams);
+
+                for (int c = 0; c < 4; c++) {
+                    int index = r * 4 + c;
+                    if (index >= displayCount) {
+                        row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1f));
+                        continue;
+                    }
+                    addHomeShortcutTile(row, items.get(index), surfaceColor, tileSurfaceColor,
+                        onSurfaceColor, onSurfaceVariantColor, outlineVariantColor,
+                        primaryColor, primaryContainerColor, rippleColor);
+                }
+            }
+
+            if (canExpand) {
+                MaterialButton expandButton = new MaterialButton(
+                    this, null, com.google.android.material.R.attr.borderlessButtonStyle);
+                expandButton.setTag("shortcuts_expand_toggle");
+                expandButton.setAllCaps(false);
+                expandButton.setMinHeight(dp(48));
+                expandButton.setCornerRadius(dp(24));
+                expandButton.setTextSize(13);
+                expandButton.setTextColor(primaryColor);
+                expandButton.setIconResource(homeShortcutsExpanded ? R.drawable.ms_expand_less : R.drawable.ms_expand_more);
+                expandButton.setIconSize(dp(18));
+                expandButton.setIconPadding(dp(6));
+                expandButton.setIconTint(android.content.res.ColorStateList.valueOf(primaryColor));
+                expandButton.setText(homeShortcutsExpanded ? "Mostrar menos" : "Mostrar tudo");
+                expandButton.setOnClickListener(v -> {
+                    homeShortcutsExpanded = !homeShortcutsExpanded;
+                    refreshHomeShortcuts();
+                });
+                LinearLayout.LayoutParams expandParams = new LinearLayout.LayoutParams(-2, -2);
+                expandParams.gravity = Gravity.CENTER_HORIZONTAL;
+                expandParams.topMargin = dp(4);
+                homeShortcuts.addView(expandButton, expandParams);
+            }
+        } else if (showPinned) {
+            LinearLayout emptyRow = new LinearLayout(this);
+            emptyRow.setOrientation(LinearLayout.HORIZONTAL);
+            emptyRow.setGravity(Gravity.CENTER_VERTICAL);
+            emptyRow.setPadding(dp(8), dp(4), dp(4), dp(4));
+
+            ImageView pinHintIcon = new ImageView(this);
+            pinHintIcon.setImageResource(R.drawable.ms_keep);
+            pinHintIcon.setImageTintList(android.content.res.ColorStateList.valueOf(onSurfaceVariantColor));
+            pinHintIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            emptyRow.addView(pinHintIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+            TextView hint = new TextView(this);
+            hint.setText("Fixe até 4 páginas favoritas para acesso rápido");
+            hint.setTextColor(onSurfaceVariantColor);
+            hint.setTextSize(13);
+            LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            hintParams.setMarginStart(dp(10));
+            hintParams.setMarginEnd(dp(8));
+            emptyRow.addView(hint, hintParams);
+
+            MaterialButton addSiteButton = new MaterialButton(
+                this, null, com.google.android.material.R.attr.borderlessButtonStyle);
+            addSiteButton.setText("Adicionar");
+            addSiteButton.setAllCaps(false);
+            addSiteButton.setMinHeight(dp(48));
+            addSiteButton.setTextSize(13);
+            addSiteButton.setTextColor(primaryColor);
+            addSiteButton.setOnClickListener(v -> showShortcutEditor(null));
+            emptyRow.addView(addSiteButton, new LinearLayout.LayoutParams(-2, -2));
+
+            homeShortcuts.addView(emptyRow, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        card.setVisibility(homeShortcuts.getChildCount() == 0 ? View.GONE : View.VISIBLE);
     }
 
-    private void addShortcutSection(String title, List<BrowserLibraryStore.Entry> entries, final boolean pinned) {
-        TextView heading = new TextView(this);
-        heading.setText(title);
-        heading.setTextSize(14);
-        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        heading.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-        homeShortcuts.addView(heading);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        homeShortcuts.addView(row, new LinearLayout.LayoutParams(-1, -2));
-        for (int i = 0; i < 4; i++) {
-            if (i >= entries.size()) {
-                row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
-                continue;
-            }
-            final BrowserLibraryStore.Entry entry = entries.get(i);
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            item.setPadding(dp(2), dp(4), dp(2), dp(4));
-            String name = entry.title == null || entry.title.trim().isEmpty() || entry.title.equals(entry.url)
-                ? domainForAddressBar(entry.url) : entry.title;
-            // Separate the circular MD3 button from the centered site image.
-            FrameLayout iconContainer = new FrameLayout(this);
-            MaterialButton icon = new MaterialButton(this);
-            icon.setInsetTop(0);
-            icon.setInsetBottom(0);
-            icon.setMinWidth(0);
-            icon.setMinimumWidth(0);
-            icon.setPadding(0, 0, 0, 0);
-            icon.setCornerRadius(dp(28));
-            icon.setBackgroundTintList(android.content.res.ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorPrimaryContainer, R.color.snav_switch_primary_container)));
-            icon.setContentDescription("Abrir " + name + ". Toque e segure para ver opções");
-            iconContainer.addView(icon, new FrameLayout.LayoutParams(-1, -1));
-            ImageView image = new ImageView(this);
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            image.setImageResource(R.drawable.ms_language);
-            image.setImageTintList(android.content.res.ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface)));
-            iconContainer.addView(image, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
-            item.addView(iconContainer, new LinearLayout.LayoutParams(dp(56), dp(56)));
-            bindFavicon(image, entry.url);
-            TextView label = new TextView(this);
-            label.setText(name);
-            label.setTextSize(12);
-            label.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-            label.setGravity(Gravity.CENTER);
-            label.setMaxLines(1);
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            item.addView(label, new LinearLayout.LayoutParams(-1, dp(22)));
-            View.OnClickListener open = new View.OnClickListener() {
-                @Override public void onClick(View view) {
-                    if (readerMode) exitReaderMode();
-                    loadUrlWithPrivacyHeaders(entry.url);
-                    vazio.setVisibility(View.GONE);
-                    showScreen(2);
-                    edittext1.clearFocus();
-                    android.view.inputmethod.InputMethodManager keyboard = (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (keyboard != null) keyboard.hideSoftInputFromWindow(edittext1.getWindowToken(), 0);
-                }
-            };
-            View.OnLongClickListener manage = new View.OnLongClickListener() {
-                @Override public boolean onLongClick(View view) {
-                    showShortcutMenu(entry, pinned);
-                    return true;
-                }
-            };
-            icon.setOnClickListener(open);
-            icon.setOnLongClickListener(manage);
-            item.setOnClickListener(open);
-            item.setOnLongClickListener(manage);
-            row.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+    private void addHomeShortcutTile(LinearLayout row, final HomeShortcutItem shortcut,
+            int surfaceColor, int tileSurfaceColor, int onSurfaceColor, int onSurfaceVariantColor,
+            int outlineVariantColor, int primaryColor, int primaryContainerColor, int rippleColor) {
+        final BrowserLibraryStore.Entry entry = shortcut.entry;
+        String name = entry.title == null || entry.title.trim().isEmpty() || entry.title.equals(entry.url)
+            ? domainForAddressBar(entry.url) : entry.title;
+
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        item.setPadding(dp(4), dp(6), dp(4), dp(6));
+        item.setMinimumHeight(dp(48));
+
+        GradientDrawable rippleMask = new GradientDrawable();
+        rippleMask.setShape(GradientDrawable.RECTANGLE);
+        rippleMask.setCornerRadius(dp(14));
+        rippleMask.setColor(Color.WHITE);
+        item.setBackground(new RippleDrawable(
+            android.content.res.ColorStateList.valueOf(rippleColor), null, rippleMask));
+
+        FrameLayout iconContainer = new FrameLayout(this);
+        FrameLayout tileBox = new FrameLayout(this);
+        GradientDrawable tileBg = new GradientDrawable();
+        tileBg.setShape(GradientDrawable.RECTANGLE);
+        tileBg.setCornerRadius(dp(14));
+        tileBg.setColor(tileSurfaceColor);
+        tileBg.setStroke(dp(1), androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 150));
+        tileBox.setBackground(tileBg);
+
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        image.setImageResource(R.drawable.ms_language);
+        image.setImageTintList(android.content.res.ColorStateList.valueOf(onSurfaceVariantColor));
+        tileBox.addView(image, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        iconContainer.addView(tileBox, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
+
+        if (shortcut.pinned) {
+            FrameLayout pinBadge = new FrameLayout(this);
+            pinBadge.setTag("pinned_badge");
+            GradientDrawable pinBg = new GradientDrawable();
+            pinBg.setShape(GradientDrawable.OVAL);
+            pinBg.setColor(primaryContainerColor);
+            pinBg.setStroke(dp(1), surfaceColor);
+            pinBadge.setBackground(pinBg);
+
+            ImageView pinIcon = new ImageView(this);
+            pinIcon.setImageResource(R.drawable.ms_keep);
+            pinIcon.setImageTintList(android.content.res.ColorStateList.valueOf(primaryColor));
+            pinIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            pinBadge.addView(pinIcon, new FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER));
+            iconContainer.addView(pinBadge, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP | Gravity.END));
         }
+
+        item.addView(iconContainer, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        bindFavicon(image, entry.url);
+
+        TextView label = new TextView(this);
+        label.setText(name);
+        label.setTextSize(12);
+        label.setTextColor(onSurfaceColor);
+        label.setGravity(Gravity.CENTER);
+        label.setMaxLines(1);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-1, -2);
+        labelParams.topMargin = dp(4);
+        item.addView(label, labelParams);
+
+        item.setContentDescription("Abrir " + name
+            + (shortcut.pinned ? ", página fixada" : "")
+            + ". Toque e segure para ver opções");
+
+        View.OnClickListener open = view -> {
+            if (readerMode) exitReaderMode();
+            loadUrlWithPrivacyHeaders(entry.url);
+            vazio.setVisibility(View.GONE);
+            showScreen(2);
+            edittext1.clearFocus();
+            android.view.inputmethod.InputMethodManager keyboard =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(edittext1.getWindowToken(), 0);
+        };
+        View.OnLongClickListener manage = view -> {
+            showShortcutMenu(entry, shortcut.pinned);
+            return true;
+        };
+        item.setOnClickListener(open);
+        item.setOnLongClickListener(manage);
+        row.addView(item, new LinearLayout.LayoutParams(0, -2, 1f));
     }
 
     private void showShortcutMenu(final BrowserLibraryStore.Entry entry, final boolean pinned) {
@@ -1688,9 +1893,6 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (entry != null) {
             addMenuSheetRow(root, R.drawable.ms_tab_duplicate, "Abrir em nova aba", true, new Runnable() {
                 @Override public void run() { sheet.dismiss(); createBrowserTab(entry.url); }
-            });
-            addMenuSheetRow(root, R.drawable.ms_tab_unselected, "Abrir em aba privada", false, new Runnable() {
-                @Override public void run() { }
             });
             addMenuSheetRow(root, R.drawable.ms_download, "Baixar link", true, new Runnable() {
                 @Override public void run() { sheet.dismiss(); downloadShortcut(entry.url); }
@@ -2099,7 +2301,74 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private Runnable activeTabsRefreshCallback;
 
-    private void updateTabCounter() { if (tabCounterButton != null) tabCounterButton.setText(String.valueOf(Math.max(1, browserTabs.size()))); }
+    private void updateTabCounter() {
+        int count = Math.max(1, browserTabs.size());
+        if (tabCounterButton != null) {
+            tabCounterButton.setText(String.valueOf(count));
+            applyHomeTabBadgeStyle();
+        }
+        if (homeTabsButton != null) {
+            homeTabsButton.setContentDescription(count == 1
+                ? "Abrir abas, 1 aba aberta"
+                : "Abrir abas, " + count + " abas abertas");
+        }
+    }
+
+    private void applyHomeTabBadgeStyle() {
+        if (tabCounterButton == null) return;
+        int strokeColor = homeWallpaperPhotoActive
+            ? Color.WHITE
+            : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        int textColor = homeWallpaperPhotoActive
+            ? Color.WHITE
+            : themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+        GradientDrawable badge = new GradientDrawable();
+        badge.setShape(GradientDrawable.RECTANGLE);
+        badge.setCornerRadius(dp(6));
+        badge.setColor(Color.TRANSPARENT);
+        int strokePx = Math.max(2, Math.round(1.75f * getResources().getDisplayMetrics().density));
+        badge.setStroke(strokePx, strokeColor);
+        tabCounterButton.setBackground(badge);
+        tabCounterButton.setTextColor(textColor);
+    }
+
+    private void updateHomeBackdropContrast(boolean overPhotoWallpaper) {
+        homeWallpaperPhotoActive = overPhotoWallpaper;
+        if (text_icon != null) {
+            text_icon.setTextColor(overPhotoWallpaper
+                ? Color.WHITE
+                : themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+        }
+        if (homeMenuButton != null) {
+            int menuTint = overPhotoWallpaper
+                ? Color.WHITE
+                : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+            homeMenuButton.setImageTintList(android.content.res.ColorStateList.valueOf(menuTint));
+        }
+        applyHomeTabBadgeStyle();
+    }
+
+    private void updateHomePrivacyPill() {
+        if (homePrivacyButton == null || Dados == null) return;
+        boolean enabled = Dados.getBoolean("tracker_blocking", true);
+        int iconColor = enabled
+            ? themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_primary)
+            : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        homePrivacyButton.setText(enabled
+            ? "Proteção contra rastreamento ativa"
+            : "Proteção contra rastreamento desativada");
+        homePrivacyButton.setIconTint(android.content.res.ColorStateList.valueOf(iconColor));
+        homePrivacyButton.setContentDescription(enabled
+            ? "Proteção contra rastreamento ativa. Toque para abrir configurações de privacidade"
+            : "Proteção contra rastreamento desativada. Toque para abrir configurações de privacidade");
+    }
+
+    private void openPrivacyToolsPanel() {
+        LinearLayout tools = findViewById(R.id.linear33);
+        LinearLayout privacy = findViewById(R.id.tools_privacy);
+        if (tools == null || privacy == null) return;
+        openToolDestinationPanel(tools, privacy, "Privacidade e conteúdo");
+    }
 
     private void captureActiveTabState() {
         captureActiveTabState(null);
@@ -2193,6 +2462,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void createBrowserTab(String url) {
         if (browserTabs.size() >= 12) { Toast.makeText(this, "Você pode abrir até 12 abas", Toast.LENGTH_SHORT).show(); return; }
         browserTabs.add(new BrowserTab("Nova aba", url, null));
+        updateTabCounter();
         int next = browserTabs.size() - 1;
         switchBrowserTab(next);
     }
@@ -2835,8 +3105,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void setupAdaptiveWidths() {
         linear1.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left <= 0) return;
-            int homeWidth = Math.max(1, Math.min(dp(600), right - left - dp(48)));
-            resizeCentered(linear_barra_pesquisa, homeWidth);
+            int homeWidth = Math.max(1, Math.min(dp(600), right - left - dp(32)));
+            if (homeTopBar != null) resizeCentered(homeTopBar, homeWidth);
             resizeCentered((View) homeShortcuts.getParent(), homeWidth);
             View tools = findViewById(R.id.linear33);
             android.view.ViewGroup.LayoutParams params = tools.getLayoutParams();
@@ -2872,24 +3142,30 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         button.setMinHeight(dp(56));
         button.setStrokeWidth(0);
         parent.addView(button, index);
-        button.setOnClickListener(v -> {
-            int originalIndex = parent.indexOfChild(contents);
-            if (originalIndex < 0) return;
-            parent.removeView(contents);
-            contents.setVisibility(View.VISIBLE);
-            BrowserPanel panel = new BrowserPanel(title);
-            ScrollView scroll = new ScrollView(this);
-            scroll.setFillViewport(false);
-            contents.setPadding(dp(20), dp(12), dp(20), dp(24));
-            scroll.addView(contents, new ScrollView.LayoutParams(-1, -2));
-            panel.setContentView(scroll);
-            panel.setOnDismissListener(ignored -> {
-                scroll.removeView(contents);
-                contents.setVisibility(View.GONE);
-                parent.addView(contents, Math.min(originalIndex, parent.getChildCount()));
-            });
-            panel.show();
+        button.setOnClickListener(v -> openToolDestinationPanel(parent, contents, title));
+    }
+
+    private void openToolDestinationPanel(LinearLayout parent, LinearLayout contents, String title) {
+        if (activePanel != null) {
+            activePanel.dismiss();
+        }
+        int originalIndex = parent.indexOfChild(contents);
+        if (originalIndex < 0) return;
+        parent.removeView(contents);
+        contents.setVisibility(View.VISIBLE);
+        BrowserPanel panel = new BrowserPanel(title);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        contents.setPadding(dp(20), dp(12), dp(20), dp(24));
+        scroll.addView(contents, new ScrollView.LayoutParams(-1, -2));
+        panel.setContentView(scroll);
+        panel.setOnDismissListener(ignored -> {
+            scroll.removeView(contents);
+            contents.setVisibility(View.GONE);
+            parent.addView(contents, Math.min(originalIndex, parent.getChildCount()));
+            updateHomePrivacyPill();
         });
+        panel.show();
     }
 
     private BrowserPanel activePanel;
@@ -4213,7 +4489,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			@Override public void onCheckedChanged(CompoundButton button, boolean checked) {
 				Dados.edit().putBoolean("tracker_blocking", checked).apply();
 				if (geckoEngine != null) geckoEngine.setTrackingProtectionEnabled(checked);
-				com.google.android.material.snackbar.Snackbar.make(linear33, checked ? "Proteção contra rastreamento ativada" : "Proteção contra rastreamento desativada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT).show();
+				updateHomePrivacyPill();
+				View anchor = activePanel != null ? activePanel.frame : linear33;
+				com.google.android.material.snackbar.Snackbar.make(anchor, checked ? "Proteção contra rastreamento ativada" : "Proteção contra rastreamento desativada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT).show();
 			}
 		});
         LinearLayout privacy = findViewById(R.id.tools_privacy);
@@ -5037,10 +5315,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		if (checkbox_wallpaper == null) return;
 		if (!checkbox_wallpaper.isChecked()) {
 			tela1.setBackgroundColor(themeColor(android.R.attr.colorBackground, R.color.snav_background));
-			text_icon.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+			updateHomeBackdropContrast(false);
 			return;
 		}
-		text_icon.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+		updateHomeBackdropContrast(false);
 		if (wallpaperManager == null) wallpaperManager = new UnsplashWallpaperManager(this);
 		wallpaperCallback = new UnsplashWallpaperManager.Callback() {
 			@Override
@@ -5052,7 +5330,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					return;
 				}
 				tela1.setBackground(new UnsplashWallpaperDrawable(bitmap));
-				text_icon.setTextColor(Color.WHITE);
+				updateHomeBackdropContrast(true);
                 credit.setText("Foto: " + photo.author + " / Unsplash");
                 credit.setContentDescription("Abrir foto de " + photo.author + " no Unsplash");
                 credit.setOnClickListener(view -> {

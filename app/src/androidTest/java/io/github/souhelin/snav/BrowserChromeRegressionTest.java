@@ -539,4 +539,169 @@ public class BrowserChromeRegressionTest {
             });
         }
     }
+
+    @Test public void homeScreenUsesTraditionalMd3LayoutWithOnlySnavFeatures() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                android.content.SharedPreferences prefs =
+                    activity.getSharedPreferences("Dados", android.content.Context.MODE_PRIVATE);
+                boolean prevVisible = prefs.getBoolean("home_shortcuts_visible", true);
+                boolean prevPinned = prefs.getBoolean("home_show_pinned", true);
+                boolean prevRecent = prefs.getBoolean("home_show_recent", true);
+                boolean prevTracker = prefs.getBoolean("tracker_blocking", true);
+                BrowserLibraryStore store = (BrowserLibraryStore) field(activity, "browserLibraryStore");
+                assertNotNull(store);
+                java.util.List<BrowserLibraryStore.Entry> savedPinned = store.getPinned();
+                java.util.List<BrowserLibraryStore.Entry> savedHistory = store.getHistory();
+
+                try {
+                    screen(activity, 1);
+                    View tela1 = activity.findViewById(R.id.tela1);
+                    View topBar = activity.findViewById(R.id.home_top_bar);
+                    View searchBar = activity.findViewById(R.id.linear_barra_pesquisa);
+                    android.widget.EditText searchInput = activity.findViewById(R.id.edittext1);
+                    View clearSearch = activity.findViewById(R.id.button_clear_search);
+                    View searchAction = activity.findViewById(R.id.image_search_action);
+                    View tabsBtn = activity.findViewById(R.id.button_home_tabs);
+                    TextView tabCount = activity.findViewById(R.id.text_home_tab_count);
+                    View menuBtn = activity.findViewById(R.id.button_home_menu);
+                    TextView brandTitle = activity.findViewById(R.id.text_icon);
+                    com.google.android.material.button.MaterialButton privacyPill =
+                        activity.findViewById(R.id.button_home_privacy);
+
+                    assertEquals(View.VISIBLE, tela1.getVisibility());
+                    assertNotNull(topBar);
+                    assertNotNull(searchBar);
+                    assertNotNull(searchInput);
+                    assertNotNull(clearSearch);
+                    assertNotNull(searchAction);
+                    assertNotNull(tabsBtn);
+                    assertNotNull(tabCount);
+                    assertNotNull(menuBtn);
+                    assertNotNull(brandTitle);
+                    assertNotNull(privacyPill);
+
+                    assertEquals("Snav", brandTitle.getText().toString());
+                    assertEquals(View.GONE, clearSearch.getVisibility());
+                    searchInput.setText("snav");
+                    assertEquals(View.VISIBLE, clearSearch.getVisibility());
+                    clearSearch.performClick();
+                    assertEquals("", searchInput.getText().toString());
+                    assertEquals(View.GONE, clearSearch.getVisibility());
+
+                    // Nenhum elemento do Firefox ou recurso inexistente na tela inicial
+                    assertNull(findVisibleText(tela1, "Firefox"));
+                    assertNull(findVisibleText(tela1, "Patrocinado"));
+                    assertNull(findVisibleText(tela1, "Você está protegido"));
+                    assertNull(findVisibleByDescription(tela1, "Pesquisa por voz"));
+                    assertNull(findVisibleByDescription(tela1, "Modo privado"));
+
+                    // Contador de abas real sincronizado e abrindo o painel de abas MD3
+                    assertEquals("1", tabCount.getText().toString());
+                    invoke(activity, "createBrowserTab", new Class<?>[]{String.class}, "https://github.com");
+                    screen(activity, 1);
+                    assertEquals("2", tabCount.getText().toString());
+
+                    ViewGroup host = activity.findViewById(android.R.id.content);
+                    assertEquals(1, host.getChildCount());
+                    tabsBtn.performClick();
+                    assertEquals(2, host.getChildCount());
+                    assertNotNull(findVisibleText(host.getChildAt(1), "Nova aba"));
+                    activity.onBackPressed();
+                    assertEquals(1, host.getChildCount());
+
+                    // Grade de atalhos MD3 unificada (fixados com selo + recentes sem duplicar + Mostrar tudo)
+                    for (BrowserLibraryStore.Entry p : new java.util.ArrayList<>(store.getPinned())) {
+                        store.unpin(p.url);
+                    }
+                    store.clearHistory();
+                    prefs.edit()
+                        .putBoolean("home_shortcuts_visible", true)
+                        .putBoolean("home_show_pinned", true)
+                        .putBoolean("home_show_recent", true)
+                        .apply();
+
+                    store.pin("GitHub", "https://github.com");
+                    store.pin("MDN", "https://developer.mozilla.org");
+                    store.addVisit("GitHub", "https://github.com"); // duplicado de fixado: não deve repetir
+                    for (int i = 1; i <= 8; i++) {
+                        store.addVisit("Site " + i, "https://site" + i + ".example.org");
+                    }
+                    invoke(activity, "refreshHomeShortcuts", new Class<?>[0]);
+
+                    ViewGroup shortcuts = activity.findViewById(R.id.home_shortcuts);
+                    assertEquals(View.VISIBLE, ((View) shortcuts.getParent()).getVisibility());
+                    assertNotNull(findVisibleText(shortcuts, "Atalhos"));
+                    assertNotNull(findVisibleText(shortcuts, "GitHub"));
+                    assertNotNull(findVisibleText(shortcuts, "MDN"));
+                    assertEquals(2, countViewsWithTag(shortcuts, "pinned_badge"));
+
+                    // Colapsado mostra 8 itens (2 fixados + 6 recentes mais novos: Site 8..Site 3) e botão Mostrar tudo
+                    assertNotNull(findVisibleText(shortcuts, "Site 8"));
+                    assertNotNull(findVisibleText(shortcuts, "Site 3"));
+                    assertNull(findVisibleText(shortcuts, "Site 2"));
+                    View expandBtn = findVisibleText(shortcuts, "Mostrar tudo");
+                    assertNotNull(expandBtn);
+
+                    expandBtn.performClick();
+                    assertNotNull(findVisibleText(shortcuts, "Site 2"));
+                    assertNotNull(findVisibleText(shortcuts, "Site 1"));
+                    View collapseBtn = findVisibleText(shortcuts, "Mostrar menos");
+                    assertNotNull(collapseBtn);
+
+                    collapseBtn.performClick();
+                    assertNull(findVisibleText(shortcuts, "Site 1"));
+                    assertNotNull(findVisibleText(shortcuts, "Mostrar tudo"));
+
+                    // Pílula de privacidade reflete configuração real e abre Privacidade e conteúdo
+                    prefs.edit().putBoolean("tracker_blocking", true).apply();
+                    invoke(activity, "updateHomePrivacyPill", new Class<?>[0]);
+                    assertEquals("Proteção contra rastreamento ativa", privacyPill.getText().toString());
+
+                    prefs.edit().putBoolean("tracker_blocking", false).apply();
+                    invoke(activity, "updateHomePrivacyPill", new Class<?>[0]);
+                    assertEquals("Proteção contra rastreamento desativada", privacyPill.getText().toString());
+
+                    privacyPill.performClick();
+                    assertEquals(2, host.getChildCount());
+                    assertNotNull(findVisibleText(host.getChildAt(1), "Privacidade e conteúdo"));
+                    assertNotNull(findVisibleText(host.getChildAt(1), "Proteção contra rastreamento"));
+                    activity.onBackPressed();
+                    assertEquals(1, host.getChildCount());
+                } finally {
+                    for (BrowserLibraryStore.Entry p : new java.util.ArrayList<>(store.getPinned())) {
+                        store.unpin(p.url);
+                    }
+                    for (BrowserLibraryStore.Entry p : savedPinned) {
+                        store.pin(p.title, p.url);
+                    }
+                    store.clearHistory();
+                    for (int i = savedHistory.size() - 1; i >= 0; i--) {
+                        BrowserLibraryStore.Entry h = savedHistory.get(i);
+                        store.addVisit(h.title, h.url);
+                    }
+                    prefs.edit()
+                        .putBoolean("home_shortcuts_visible", prevVisible)
+                        .putBoolean("home_show_pinned", prevPinned)
+                        .putBoolean("home_show_recent", prevRecent)
+                        .putBoolean("tracker_blocking", prevTracker)
+                        .apply();
+                    invoke(activity, "refreshHomeShortcuts", new Class<?>[0]);
+                    invoke(activity, "updateHomePrivacyPill", new Class<?>[0]);
+                }
+            });
+        }
+    }
+
+    private static int countViewsWithTag(View view, Object tag) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return 0;
+        int count = tag.equals(view.getTag()) ? 1 : 0;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                count += countViewsWithTag(group.getChildAt(i), tag);
+            }
+        }
+        return count;
+    }
 }
