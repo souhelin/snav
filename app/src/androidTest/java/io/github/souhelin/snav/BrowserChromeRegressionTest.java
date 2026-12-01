@@ -444,4 +444,99 @@ public class BrowserChromeRegressionTest {
             });
         }
     }
+
+    @Test public void geckoFullScreenVideoHandlesInsetsOrientationWakeLockAndBackCleanly() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                screen(activity, 2);
+                int initialOrientation = activity.getRequestedOrientation();
+                View bar = activity.findViewById(R.id.linear_b);
+                View contentFrame = activity.findViewById(R.id.linear1);
+                View topDivider = activity.findViewById(R.id.browser_top_divider);
+                View browserContainer = activity.findViewById(R.id.browser_content_container);
+                View windowContent = activity.findViewById(android.R.id.content);
+
+                assertEquals(View.VISIBLE, bar.getVisibility());
+                assertEquals(View.VISIBLE, topDivider.getVisibility());
+                assertTrue(contentFrame.getTranslationY() > 0f);
+                assertEquals(0, activity.getWindow().getAttributes().flags
+                    & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                GeckoEngineController engine = (GeckoEngineController) field(activity, "geckoEngine");
+                assertNotNull(engine);
+                GeckoEngineController.Listener listener;
+                try {
+                    java.lang.reflect.Field listenerField = GeckoEngineController.class.getDeclaredField("listener");
+                    listenerField.setAccessible(true);
+                    listener = (GeckoEngineController.Listener) listenerField.get(engine);
+                } catch (Exception error) {
+                    throw new AssertionError(error);
+                }
+                assertNotNull(listener);
+
+                // Vídeo horizontal 16:9 entra em tela cheia
+                listener.onMediaPlaybackStateChanged(true);
+                listener.onMediaFullscreenChanged(true,
+                    new org.mozilla.geckoview.MediaSession.ElementMetadata(
+                        "https://example.com/video.mp4", 120.0, 1920, 1080, 1, 1));
+                listener.onFullScreenChanged(true);
+
+                assertEquals(Boolean.TRUE, field(activity, "browserFullScreen"));
+                assertEquals(View.INVISIBLE, bar.getVisibility());
+                assertEquals(0f, contentFrame.getTranslationY(), 0.5f);
+                assertEquals(View.GONE, topDivider.getVisibility());
+                assertTrue(browserContainer.getBackground() instanceof android.graphics.drawable.ColorDrawable);
+                assertEquals(android.graphics.Color.BLACK,
+                    ((android.graphics.drawable.ColorDrawable) browserContainer.getBackground()).getColor());
+                assertEquals(0, windowContent.getPaddingLeft());
+                assertEquals(0, windowContent.getPaddingTop());
+                assertEquals(0, windowContent.getPaddingRight());
+                assertEquals(0, windowContent.getPaddingBottom());
+                assertTrue("Tela deve permanecer ligada durante vídeo em tela cheia",
+                    (activity.getWindow().getAttributes().flags
+                        & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0);
+                assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+                    activity.getRequestedOrientation());
+
+                // Vídeo vertical 9:16 ajusta orientação para retrato do usuário
+                listener.onMediaFullscreenChanged(true,
+                    new org.mozilla.geckoview.MediaSession.ElementMetadata(
+                        "https://example.com/vertical.mp4", 30.0, 1080, 1920, 1, 1));
+                assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT,
+                    activity.getRequestedOrientation());
+
+                // Limites seguros de proporção para Picture-in-Picture
+                android.util.Rational sixteenByNine = GeckoFullScreenController.clampedAspectRatio(
+                    new org.mozilla.geckoview.MediaSession.ElementMetadata(null, 10.0, 1920, 1080, 1, 1));
+                assertNotNull(sixteenByNine);
+                assertEquals(16, sixteenByNine.getNumerator());
+                assertEquals(9, sixteenByNine.getDenominator());
+                android.util.Rational clampedWide = GeckoFullScreenController.clampedAspectRatio(
+                    new org.mozilla.geckoview.MediaSession.ElementMetadata(null, 10.0, 1000, 100, 1, 1));
+                assertNotNull(clampedWide);
+                assertEquals(239, clampedWide.getNumerator());
+                assertEquals(100, clampedWide.getDenominator());
+                android.util.Rational clampedTall = GeckoFullScreenController.clampedAspectRatio(
+                    new org.mozilla.geckoview.MediaSession.ElementMetadata(null, 10.0, 100, 1000, 1, 1));
+                assertNotNull(clampedTall);
+                assertEquals(100, clampedTall.getNumerator());
+                assertEquals(239, clampedTall.getDenominator());
+
+                // Botão Voltar sai apenas da tela cheia sem fechar ou sair da página de vídeo
+                activity.onBackPressed();
+                assertEquals(Boolean.FALSE, field(activity, "browserFullScreen"));
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.tela2).getVisibility());
+                assertEquals(View.GONE, activity.findViewById(R.id.tela1).getVisibility());
+                assertEquals(View.VISIBLE, bar.getVisibility());
+                assertEquals(View.VISIBLE, topDivider.getVisibility());
+                assertTrue(contentFrame.getTranslationY() > 0f);
+                assertEquals(initialOrientation, activity.getRequestedOrientation());
+
+                // Ao pausar/encerrar a reprodução, FLAG_KEEP_SCREEN_ON é liberada
+                listener.onMediaPlaybackStateChanged(false);
+                assertEquals(0, activity.getWindow().getAttributes().flags
+                    & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
+    }
 }

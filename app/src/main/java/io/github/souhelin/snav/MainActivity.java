@@ -71,9 +71,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private double toque = 0;
 	private GeckoEngineController geckoEngine;
 	private int geckoScrollY;
+    private boolean activityStarted;
     private boolean activityResumed;
     private boolean browserFullScreen;
+    private GeckoFullScreenController fullScreenController;
     private BrowserToolbarController browserToolbar;
+    private BrowserChromeLayout browserChromeFrame;
+    private View browserTopDivider;
     private GeckoPromptController geckoPrompts;
 	private boolean javaScriptEnabled = true;
 	private boolean readerMode;
@@ -177,12 +181,17 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         int surface = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
         getWindow().setStatusBarColor(background);
         getWindow().setNavigationBarColor(surface);
-        int flags = getWindow().getDecorView().getSystemUiVisibility();
-        flags = androidx.core.graphics.ColorUtils.calculateLuminance(background) > 0.5
-            ? flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        flags = androidx.core.graphics.ColorUtils.calculateLuminance(surface) > 0.5
-            ? flags | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : flags & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        getWindow().getDecorView().setSystemUiVisibility(flags);
+        androidx.core.view.WindowInsetsControllerCompat initialInsetsController =
+            androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        initialInsetsController.setAppearanceLightStatusBars(
+            androidx.core.graphics.ColorUtils.calculateLuminance(background) > 0.5);
+        initialInsetsController.setAppearanceLightNavigationBars(
+            androidx.core.graphics.ColorUtils.calculateLuminance(surface) > 0.5);
+        fullScreenController = new GeckoFullScreenController(
+            this,
+            () -> themeColor(android.R.attr.colorBackground, R.color.snav_background),
+            () -> themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface),
+            this::syncFullScreenUiState);
 		setContentView(R.layout.main);
 		applyImeInsetsWorkaround();
 		if (_savedInstanceState != null) {
@@ -255,13 +264,22 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		final int initialBottom = content.getPaddingBottom();
 		content.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
 			@Override public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
-				android.graphics.Insets bars = insets.getInsets(
-					WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+				if (isInBrowserFullScreenOrPip()) {
+					view.setPadding(0, 0, 0, 0);
+					return insets;
+				}
+				int barTypes = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+				android.graphics.Insets bars = insets.getInsets(barTypes);
 				android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
 				int bottomInset = Math.max(bars.bottom, ime.bottom);
-				view.setPadding(initialLeft, Math.max(initialTop, bars.top), initialRight,
+				view.setPadding(
+					Math.max(initialLeft, bars.left),
+					Math.max(initialTop, bars.top),
+					Math.max(initialRight, bars.right),
 					Math.max(initialBottom, bottomInset));
-				return insets;
+				return new WindowInsets.Builder(insets)
+					.setInsets(barTypes | WindowInsets.Type.ime(), android.graphics.Insets.NONE)
+					.build();
 			}
 		});
 		content.requestApplyInsets();
@@ -281,12 +299,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		vazio = findViewById(R.id.vazio);
 		geckoView = findViewById(R.id.geckoview);
 		browserContentContainer = findViewById(R.id.browser_content_container);
-        BrowserChromeLayout chromeFrame = findViewById(R.id.browser_chrome_frame);
-        if (chromeFrame != null) chromeFrame.setToolbarController(browserToolbar);
+        browserTopDivider = findViewById(R.id.browser_top_divider);
+        browserChromeFrame = findViewById(R.id.browser_chrome_frame);
+        if (browserChromeFrame != null) browserChromeFrame.setToolbarController(browserToolbar);
         if (geckoView instanceof RefreshAwareGeckoView) {
             browserToolbar.attachBrowser((RefreshAwareGeckoView) geckoView,
                 () -> activityResumed && tela2.getVisibility() == View.VISIBLE
-                    && activePanel == null && !browserFullScreen && !pageLoading
+                    && activePanel == null && !isInBrowserFullScreenOrPip() && !pageLoading
                     && vazio.getVisibility() != View.VISIBLE
                     && (pageErrorView == null || pageErrorView.getVisibility() != View.VISIBLE));
         }
@@ -763,9 +782,22 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	}
 
 	@Override
+	protected void onStart() {
+		super.onStart();
+		activityStarted = true;
+		if (fullScreenController != null) {
+			fullScreenController.onActivityVisibilityChanged(true);
+		}
+		updateBrowserActivity();
+	}
+
+	@Override
 	protected void onResume() {
 		super.onResume();
         activityResumed = true;
+        if (fullScreenController != null) {
+            fullScreenController.onActivityVisibilityChanged(true);
+        }
         updateBrowserActivity();
         if (extensionManager != null) {
             extensionManager.setActive(true);
@@ -787,6 +819,42 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         updateBrowserActivity();
 		logDiagnostic("Ciclo de vida: onPause");
 		super.onPause();
+	}
+
+	@Override
+	protected void onStop() {
+		activityStarted = false;
+		if (fullScreenController != null) {
+			fullScreenController.onActivityVisibilityChanged(false);
+		}
+		updateBrowserActivity();
+		super.onStop();
+	}
+
+	@Override
+	public void onWindowFocusChanged(boolean hasFocus) {
+		super.onWindowFocusChanged(hasFocus);
+		if (fullScreenController != null) {
+			fullScreenController.onWindowFocusChanged(hasFocus);
+		}
+	}
+
+	@Override
+	protected void onUserLeaveHint() {
+		super.onUserLeaveHint();
+		if (fullScreenController != null && activePanel == null && tela2 != null
+			&& tela2.getVisibility() == View.VISIBLE) {
+			fullScreenController.tryEnterPictureInPictureOnUserLeave();
+		}
+	}
+
+	@Override
+	public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+		super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+		if (fullScreenController != null) {
+			fullScreenController.onPictureInPictureModeChanged(isInPictureInPictureMode);
+		}
+		updateBrowserActivity();
 	}
 
 	@Override
@@ -847,7 +915,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		showProgressRunnable = new Runnable() {
 			@Override
 			public void run() {
-				if (pageLoading) {
+				if (pageLoading && !isInBrowserFullScreenOrPip()) {
 					prog.setVisibility(View.VISIBLE);
 				}
 			}
@@ -1334,6 +1402,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		readerScroll.setClipToPadding(false);
 		readerScroll.addView(page, new ScrollView.LayoutParams(-1, -2));
 		readerContentView = readerScroll;
+		if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
 		browserContentContainer.addView(readerContentView,
 			new FrameLayout.LayoutParams(-1, -1));
 		geckoView.setVisibility(View.GONE);
@@ -1374,13 +1443,75 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	}
 
 
+    private boolean isInBrowserFullScreenOrPip() {
+        return browserFullScreen
+            || (fullScreenController != null && fullScreenController.isFullScreenOrPip())
+            || isInPictureInPictureMode();
+    }
+
+    private void exitBrowserFullScreen() {
+        if (geckoEngine != null && (browserFullScreen
+            || (fullScreenController != null && fullScreenController.isFullScreen()))) {
+            geckoEngine.exitFullScreen();
+        }
+        if (fullScreenController != null) {
+            fullScreenController.forceExitLocalState();
+        } else if (browserFullScreen) {
+            browserFullScreen = false;
+            syncFullScreenUiState();
+        }
+    }
+
+    private void syncFullScreenUiState() {
+        boolean immersive = fullScreenController != null
+            ? fullScreenController.isFullScreenOrPip()
+            : (browserFullScreen || isInPictureInPictureMode());
+        browserFullScreen = fullScreenController != null && fullScreenController.isFullScreen();
+
+        if (immersive && activeMenuSheet != null && activeMenuSheet.isShowing()) {
+            activeMenuSheet.dismiss();
+        }
+        if (immersive && prog != null) {
+            prog.setVisibility(View.GONE);
+        }
+        if (browserTopDivider != null) {
+            browserTopDivider.setVisibility(immersive ? View.GONE : View.VISIBLE);
+        }
+
+        int bgColor = immersive
+            ? Color.BLACK
+            : themeColor(android.R.attr.colorBackground, R.color.snav_background);
+        int surfaceColor = immersive
+            ? Color.BLACK
+            : themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+        if (browserChromeFrame != null) browserChromeFrame.setBackgroundColor(bgColor);
+        if (linear1 != null) linear1.setBackgroundColor(bgColor);
+        if (tela2 != null) tela2.setBackgroundColor(surfaceColor);
+        if (linear20 != null) linear20.setBackgroundColor(surfaceColor);
+        if (browserContentContainer != null) browserContentContainer.setBackgroundColor(surfaceColor);
+        if (geckoView != null) geckoView.setBackgroundColor(surfaceColor);
+
+        if (browserToolbar != null && tela2 != null) {
+            browserToolbar.reset(!immersive && tela2.getVisibility() == View.VISIBLE, geckoScrollY);
+        }
+
+        View content = findViewById(android.R.id.content);
+        if (content != null) {
+            if (Build.VERSION.SDK_INT >= 30 && immersive) {
+                content.setPadding(0, 0, 0, 0);
+            }
+            content.requestApplyInsets();
+        }
+        updateTopBar();
+    }
+
     private void showScreen(int screen) {
         if (screen != 2 && geckoPrompts != null) geckoPrompts.cancelPending();
-        if (screen != 2 && browserFullScreen && geckoEngine != null) geckoEngine.getSession().exitFullScreen();
+        if (screen != 2 && isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         tela1.setVisibility(screen == 1 ? View.VISIBLE : View.GONE);
         tela2.setVisibility(screen == 2 ? View.VISIBLE : View.GONE);
         tela3.setVisibility(screen == 3 ? View.VISIBLE : View.GONE);
-        browserToolbar.reset(screen == 2 && !browserFullScreen, geckoScrollY);
+        browserToolbar.reset(screen == 2 && !isInBrowserFullScreenOrPip(), geckoScrollY);
         updateBrowserActivity();
         updateTopBar();
         if (screen != 1 && edittext1 != null) {
@@ -1403,7 +1534,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void updateBrowserActivity() {
         if (geckoEngine != null) {
-            geckoEngine.setActive(activityResumed && tela2.getVisibility() == View.VISIBLE && activePanel == null);
+            boolean keepActiveInPip = activityStarted && isInPictureInPictureMode();
+            geckoEngine.setActive((activityResumed || keepActiveInPip)
+                && tela2.getVisibility() == View.VISIBLE && activePanel == null);
         }
     }
 
@@ -2033,6 +2166,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void switchBrowserTab(int index) {
         if (geckoEngine == null || index < 0 || index >= browserTabs.size()) return;
+        if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         if (index == activeBrowserTab) {
             BrowserTab same = browserTabs.get(index);
             showScreen(same.url == null || "about:blank".equals(same.url) ? 1 : 2);
@@ -2063,6 +2197,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void closeBrowserTab(int index) {
         if (index < 0 || index >= browserTabs.size()) return;
+        if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         if (browserTabs.size() <= 1) {
             exitReaderMode();
             if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
@@ -2795,6 +2930,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             return backHandler != null && backHandler.getAsBoolean();
         }
         void show() {
+            if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
             if (activePanel != null) activePanel.dismiss();
             activePanel = this;
             updateBrowserActivity();
@@ -4967,13 +5103,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void setupPullToRefresh() {
         if (!(geckoView instanceof RefreshAwareGeckoView) || browserContentContainer == null) return;
         final RefreshAwareGeckoView browser = (RefreshAwareGeckoView) geckoView;
-        browser.setEligiblePage(() -> geckoScrollY <= 0 && !readerMode && hasPageForActions()
+        browser.setEligiblePage(() -> geckoScrollY <= 0 && !readerMode
+            && !isInBrowserFullScreenOrPip() && hasPageForActions()
             && (browserToolbar == null || browserToolbar.isExpanded())
             ? geckoEngine.getCurrentUri() : null);
         refreshHost = new RefreshComposeHost(this, browserContentContainer, browser, new Runnable() {
             @Override public void run() {
                 String confirmedPage = browser.consumeConfirmedRefresh();
-                if (confirmedPage == null || !hasPageForActions()
+                if (confirmedPage == null || isInBrowserFullScreenOrPip() || !hasPageForActions()
                     || !confirmedPage.equals(geckoEngine.getCurrentUri())) return;
                 beginPageProgress(); // block duplicate reloads before Gecko's start callback
                 refreshHost.setRefreshing(true);
@@ -4997,6 +5134,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (activePanel != null) {
             if (activePanel.handleBack()) return;
             activePanel.dismiss();
+            return;
+        }
+        if (browserFullScreen || (fullScreenController != null && fullScreenController.isFullScreen())) {
+            exitBrowserFullScreen();
             return;
         }
         if (tela3.getVisibility() == View.VISIBLE) {
@@ -5191,11 +5332,27 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     handleGeckoDownload(response);
                 }
                 @Override public void onFullScreenChanged(boolean fullScreen) {
-                    browserFullScreen = fullScreen;
-                    browserToolbar.reset(!fullScreen && tela2.getVisibility() == View.VISIBLE, geckoScrollY);
-                    getWindow().getDecorView().setSystemUiVisibility(fullScreen
-                        ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        : View.SYSTEM_UI_FLAG_VISIBLE);
+                    if (fullScreenController != null) {
+                        fullScreenController.onContentFullScreenChanged(fullScreen);
+                    } else {
+                        browserFullScreen = fullScreen;
+                        syncFullScreenUiState();
+                    }
+                }
+                @Override public void onMetaViewportFitChanged(String viewportFit) {
+                    if (fullScreenController != null) {
+                        fullScreenController.onMetaViewportFitChanged(viewportFit);
+                    }
+                }
+                @Override public void onMediaFullscreenChanged(boolean enabled, org.mozilla.geckoview.MediaSession.ElementMetadata metadata) {
+                    if (fullScreenController != null) {
+                        fullScreenController.onMediaFullscreenChanged(enabled, metadata);
+                    }
+                }
+                @Override public void onMediaPlaybackStateChanged(boolean playing) {
+                    if (fullScreenController != null) {
+                        fullScreenController.onMediaPlaybackStateChanged(playing);
+                    }
                 }
                 @Override public void onContentProcessCrashed() {
                     logDiagnostic("Processo de conteúdo Gecko encerrou inesperadamente");
@@ -5206,7 +5363,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
                 @Override public void onScrollChanged(int scrollY) {
                     geckoScrollY = Math.max(0, scrollY);
-                    if (activityResumed && tela2.getVisibility() == View.VISIBLE && activePanel == null && !browserFullScreen && !pageLoading)
+                    if (activityResumed && tela2.getVisibility() == View.VISIBLE
+                        && activePanel == null && !isInBrowserFullScreenOrPip() && !pageLoading)
                         browserToolbar.onScroll(geckoScrollY);
                 }
             },

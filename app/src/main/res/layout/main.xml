@@ -220,6 +220,7 @@
                     android:contentDescription="Carregamento da página" />
 
                 <View
+                    android:id="@+id/browser_top_divider"
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:background="?attr/colorOutlineVariant" />

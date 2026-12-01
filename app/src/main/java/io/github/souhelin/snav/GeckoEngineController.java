@@ -39,6 +39,9 @@ public final class GeckoEngineController {
         default void onExternalResponse(WebResponse response) {}
         default void onContextMenu(int x, int y, GeckoSession.ContentDelegate.ContextElement element) {}
         default void onFullScreenChanged(boolean fullScreen) {}
+        default void onMetaViewportFitChanged(String viewportFit) {}
+        default void onMediaFullscreenChanged(boolean enabled, MediaSession.ElementMetadata metadata) {}
+        default void onMediaPlaybackStateChanged(boolean playing) {}
         default void onContentProcessCrashed() {}
         default void onScrollChanged(int scrollY) {}
     }
@@ -54,6 +57,7 @@ public final class GeckoEngineController {
     private boolean closed;
     private boolean active;
     private MediaSession mediaSession;
+    private boolean mediaPlaying;
     private boolean canGoBack;
     private boolean canGoForward;
     private boolean storageOperationInProgress;
@@ -103,10 +107,41 @@ public final class GeckoEngineController {
                 if (!active) media.pause();
             }
             @Override public void onDeactivated(GeckoSession current, MediaSession media) {
-                if (mediaSession == media) mediaSession = null;
+                if (mediaSession == media) {
+                    mediaSession = null;
+                    updateMediaPlaying(false);
+                    Listener callback = GeckoEngineController.this.listener;
+                    if (!closed && callback != null) {
+                        callback.onMediaFullscreenChanged(false, null);
+                    }
+                }
             }
             @Override public void onPlay(GeckoSession current, MediaSession media) {
-                if (!active) media.pause();
+                mediaSession = media;
+                if (!active) {
+                    media.pause();
+                    updateMediaPlaying(false);
+                    return;
+                }
+                updateMediaPlaying(true);
+            }
+            @Override public void onPause(GeckoSession current, MediaSession media) {
+                if (mediaSession == null || mediaSession == media) {
+                    updateMediaPlaying(false);
+                }
+            }
+            @Override public void onStop(GeckoSession current, MediaSession media) {
+                if (mediaSession == null || mediaSession == media) {
+                    updateMediaPlaying(false);
+                }
+            }
+            @Override public void onFullscreen(GeckoSession current, MediaSession media,
+                                               boolean enabled, MediaSession.ElementMetadata meta) {
+                mediaSession = media;
+                Listener callback = GeckoEngineController.this.listener;
+                if (!closed && callback != null) {
+                    callback.onMediaFullscreenChanged(enabled, meta);
+                }
             }
         });
         session.getSettings().setUseTrackingProtection(trackingProtectionEnabled);
@@ -141,9 +176,20 @@ public final class GeckoEngineController {
             }
 
             @Override
-            public void onCrash(GeckoSession currentSession) {
+            public void onMetaViewportFitChange(GeckoSession currentSession, String viewportFit) {
                 Listener callback = GeckoEngineController.this.listener;
-                if (!closed && callback != null) callback.onContentProcessCrashed();
+                if (!closed && callback != null) callback.onMetaViewportFitChanged(viewportFit);
+            }
+
+            @Override
+            public void onCrash(GeckoSession currentSession) {
+                updateMediaPlaying(false);
+                Listener callback = GeckoEngineController.this.listener;
+                if (!closed && callback != null) {
+                    callback.onMediaFullscreenChanged(false, null);
+                    callback.onFullScreenChanged(false);
+                    callback.onContentProcessCrashed();
+                }
             }
         });
 
@@ -365,6 +411,8 @@ public final class GeckoEngineController {
     }
 
     public GeckoResult<Boolean> processBackPressed() { ensureOpen(); return session.processBackPressed(); }
+    public void exitFullScreen() { ensureOpen(); session.exitFullScreen(); }
+    public boolean isMediaPlaying() { return mediaPlaying; }
     public void reload() { ensureOpen(); session.reload(); }
     public void stop() { ensureOpen(); session.stop(); }
     public void goBack() { ensureOpen(); if (canGoBack) session.goBack(); }
@@ -374,7 +422,19 @@ public final class GeckoEngineController {
         this.active = active;
         session.setActive(active);
         session.setFocused(active);
-        if (!active && mediaSession != null) mediaSession.pause();
+        if (!active && mediaSession != null) {
+            mediaSession.pause();
+            updateMediaPlaying(false);
+        }
+    }
+
+    private void updateMediaPlaying(boolean playing) {
+        if (mediaPlaying == playing) return;
+        mediaPlaying = playing;
+        Listener callback = listener;
+        if (!closed && callback != null) {
+            callback.onMediaPlaybackStateChanged(playing);
+        }
     }
 
     public GeckoResult<java.util.List<GeckoSession.PermissionDelegate.ContentPermission>> getSitePermissions(String uri) {
