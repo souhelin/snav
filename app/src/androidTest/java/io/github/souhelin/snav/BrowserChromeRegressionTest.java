@@ -607,14 +607,15 @@ public class BrowserChromeRegressionTest {
 
                     // Contador de abas real sincronizado e abrindo o painel de abas MD3
                     assertEquals("1", tabCount.getText().toString());
-                    invoke(activity, "createBrowserTab", new Class<?>[]{String.class}, "https://github.com");
+                    invoke(activity, "createBrowserTab", new Class<?>[]{String.class}, (String) null);
                     screen(activity, 1);
                     assertEquals("2", tabCount.getText().toString());
 
-                    ViewGroup host = activity.findViewById(android.R.id.content);
+                    ViewGroup host = activity.findViewById(R.id.snav_snackbar_host);
                     assertEquals(1, host.getChildCount());
                     tabsBtn.performClick();
                     assertEquals(2, host.getChildCount());
+                    assertNotNull(findVisibleText(host.getChildAt(1), "Abas"));
                     assertNotNull(findVisibleText(host.getChildAt(1), "Nova aba"));
                     activity.onBackPressed();
                     assertEquals(1, host.getChildCount());
