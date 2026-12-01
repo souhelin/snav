@@ -37,6 +37,7 @@ final class GeckoFullScreenController {
     private boolean mediaPlaying;
     private boolean inPipMode;
     private boolean activityVisible = true;
+    private boolean keepScreenOnApplied;
 
     private MediaSession.ElementMetadata mediaMetadata;
     private String viewportFit;
@@ -71,6 +72,17 @@ final class GeckoFullScreenController {
         return inPipMode;
     }
 
+    void applyNormalSystemBarAppearance(int statusColor, int navColor) {
+        Window window = activity.getWindow();
+        if (window == null) return;
+        window.setStatusBarColor(statusColor);
+        window.setNavigationBarColor(navColor);
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(window, window.getDecorView());
+        controller.setAppearanceLightStatusBars(ColorUtils.calculateLuminance(statusColor) > 0.5);
+        controller.setAppearanceLightNavigationBars(ColorUtils.calculateLuminance(navColor) > 0.5);
+    }
+
     void onActivityVisibilityChanged(boolean visible) {
         activityVisible = visible;
         syncKeepScreenOn();
@@ -81,6 +93,12 @@ final class GeckoFullScreenController {
 
     void onWindowFocusChanged(boolean hasFocus) {
         if (hasFocus && inFullScreen && !inPipMode) {
+            applyImmersiveSystemBars();
+        }
+    }
+
+    void onConfigurationChanged() {
+        if (inFullScreen && !inPipMode) {
             applyImmersiveSystemBars();
         }
     }
@@ -153,6 +171,7 @@ final class GeckoFullScreenController {
 
     boolean tryEnterPictureInPictureOnUserLeave() {
         if (!inFullScreen || !mediaPlaying || inPipMode) return false;
+        if (activity.isFinishing() || activity.isDestroyed()) return false;
         PackageManager pm = activity.getPackageManager();
         if (pm == null || !pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             return false;
@@ -309,9 +328,11 @@ final class GeckoFullScreenController {
     }
 
     private void syncKeepScreenOn() {
+        boolean keepOn = activityVisible && (inFullScreen || mediaFullScreen || mediaPlaying);
+        if (keepOn == keepScreenOnApplied) return;
         Window window = activity.getWindow();
         if (window == null) return;
-        boolean keepOn = activityVisible && (inFullScreen || mediaFullScreen || mediaPlaying);
+        keepScreenOnApplied = keepOn;
         if (keepOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
@@ -321,6 +342,7 @@ final class GeckoFullScreenController {
 
     private void updatePictureInPictureParams() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (activity.isFinishing() || activity.isDestroyed()) return;
         PackageManager pm = activity.getPackageManager();
         if (pm == null || !pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
         try {

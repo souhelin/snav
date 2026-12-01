@@ -179,20 +179,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
         int background = themeColor(android.R.attr.colorBackground, R.color.snav_background);
         int surface = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
-        getWindow().setStatusBarColor(background);
-        getWindow().setNavigationBarColor(surface);
-        androidx.core.view.WindowInsetsControllerCompat initialInsetsController =
-            androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        initialInsetsController.setAppearanceLightStatusBars(
-            androidx.core.graphics.ColorUtils.calculateLuminance(background) > 0.5);
-        initialInsetsController.setAppearanceLightNavigationBars(
-            androidx.core.graphics.ColorUtils.calculateLuminance(surface) > 0.5);
         fullScreenController = new GeckoFullScreenController(
             this,
             () -> themeColor(android.R.attr.colorBackground, R.color.snav_background),
             () -> themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface),
             this::syncFullScreenUiState);
 		setContentView(R.layout.main);
+        fullScreenController.applyNormalSystemBarAppearance(background, surface);
 		applyImeInsetsWorkaround();
 		if (_savedInstanceState != null) {
 			if (Build.VERSION.SDK_INT >= 33) {
@@ -262,27 +255,28 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		final int initialTop = content.getPaddingTop();
 		final int initialRight = content.getPaddingRight();
 		final int initialBottom = content.getPaddingBottom();
-		content.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-			@Override public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
-				if (isInBrowserFullScreenOrPip()) {
-					view.setPadding(0, 0, 0, 0);
-					return insets;
-				}
-				int barTypes = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-				android.graphics.Insets bars = insets.getInsets(barTypes);
-				android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
-				int bottomInset = Math.max(bars.bottom, ime.bottom);
-				view.setPadding(
-					Math.max(initialLeft, bars.left),
-					Math.max(initialTop, bars.top),
-					Math.max(initialRight, bars.right),
-					Math.max(initialBottom, bottomInset));
-				return new WindowInsets.Builder(insets)
-					.setInsets(barTypes | WindowInsets.Type.ime(), android.graphics.Insets.NONE)
-					.build();
+		androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
+			if (isInBrowserFullScreenOrPip()) {
+				view.setPadding(0, 0, 0, 0);
+				return windowInsets;
 			}
+			int barTypes = androidx.core.view.WindowInsetsCompat.Type.systemBars()
+				| androidx.core.view.WindowInsetsCompat.Type.displayCutout();
+			androidx.core.graphics.Insets bars = windowInsets.getInsets(barTypes);
+			androidx.core.graphics.Insets ime = windowInsets.getInsets(
+				androidx.core.view.WindowInsetsCompat.Type.ime());
+			int bottomInset = Math.max(bars.bottom, ime.bottom);
+			view.setPadding(
+				Math.max(initialLeft, bars.left),
+				Math.max(initialTop, bars.top),
+				Math.max(initialRight, bars.right),
+				Math.max(initialBottom, bottomInset));
+			return new androidx.core.view.WindowInsetsCompat.Builder(windowInsets)
+				.setInsets(barTypes | androidx.core.view.WindowInsetsCompat.Type.ime(),
+					androidx.core.graphics.Insets.NONE)
+				.build();
 		});
-		content.requestApplyInsets();
+		androidx.core.view.ViewCompat.requestApplyInsets(content);
 	}
 
 	private void initialize(Bundle _savedInstanceState) {
@@ -836,6 +830,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		super.onWindowFocusChanged(hasFocus);
 		if (fullScreenController != null) {
 			fullScreenController.onWindowFocusChanged(hasFocus);
+		}
+	}
+
+	@Override
+	public void onConfigurationChanged(Configuration newConfig) {
+		super.onConfigurationChanged(newConfig);
+		if (fullScreenController != null) {
+			fullScreenController.onConfigurationChanged();
 		}
 	}
 
@@ -5236,7 +5238,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoEngine = new GeckoEngineController(this, geckoView,
             new GeckoEngineController.Listener() {
                 @Override public void onPageStarted(String uri) {
-                    browserToolbar.reset(tela2.getVisibility() == View.VISIBLE && !browserFullScreen);
+                    browserToolbar.reset(tela2.getVisibility() == View.VISIBLE && !isInBrowserFullScreenOrPip());
                     logDiagnostic("Navegação Gecko iniciada: " + safeHostForDiagnostics(uri));
                     loadingPageUrl = uri;
                     beginPageProgress();

@@ -56,6 +56,7 @@ public final class GeckoEngineController {
     private Listener listener;
     private boolean closed;
     private boolean active;
+    private boolean activeStateApplied;
     private MediaSession mediaSession;
     private boolean mediaPlaying;
     private boolean canGoBack;
@@ -419,13 +420,15 @@ public final class GeckoEngineController {
     public void goForward() { ensureOpen(); if (canGoForward) session.goForward(); }
     public void setActive(boolean active) {
         if (closed) return;
-        this.active = active;
-        session.setActive(active);
-        session.setFocused(active);
         if (!active && mediaSession != null) {
             mediaSession.pause();
             updateMediaPlaying(false);
         }
+        if (activeStateApplied && this.active == active) return;
+        activeStateApplied = true;
+        this.active = active;
+        session.setActive(active);
+        session.setFocused(active);
     }
 
     private void updateMediaPlaying(boolean playing) {
