@@ -55,15 +55,87 @@ public class BrowserChromeRegressionTest {
                 screen(activity, 2);
                 assertTrue(content.getLayoutParams() instanceof FrameLayout.LayoutParams);
                 int height = bar.getLayoutParams().height;
-                assertEquals(height, ((FrameLayout.LayoutParams) content.getLayoutParams()).topMargin);
+                int initialContentHeight = content.getHeight();
+                assertEquals(0, ((FrameLayout.LayoutParams) content.getLayoutParams()).topMargin);
+                assertEquals(height, content.getTop() + content.getTranslationY(), 0.5f);
+                assertEquals(View.VISIBLE, bar.getVisibility());
+
                 toolbar.setVisible(false, false);
                 assertEquals(0, ((FrameLayout.LayoutParams) content.getLayoutParams()).topMargin);
+                assertEquals(0f, content.getTop() + content.getTranslationY(), 0.5f);
                 assertEquals(View.INVISIBLE, bar.getVisibility());
+                assertEquals(initialContentHeight, content.getHeight());
+
                 toolbar.setVisible(true, false);
                 assertEquals(View.VISIBLE, bar.getVisibility());
-                assertEquals(height, ((FrameLayout.LayoutParams) content.getLayoutParams()).topMargin);
+                assertEquals(0, ((FrameLayout.LayoutParams) content.getLayoutParams()).topMargin);
+                assertEquals(height, content.getTop() + content.getTranslationY(), 0.5f);
+                assertEquals(initialContentHeight, content.getHeight());
+
                 screen(activity, 1);
                 assertEquals(0, ((FrameLayout.LayoutParams) content.getLayoutParams()).topMargin);
+                assertEquals(0f, content.getTop() + content.getTranslationY(), 0.5f);
+                assertEquals(View.INVISIBLE, bar.getVisibility());
+            });
+        }
+    }
+
+    @Test public void toolbarTracksVerticalTouchWithoutMutatingContentLayout() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                FrameLayout host = new FrameLayout(activity);
+                View bar = new View(activity);
+                int height = Math.round(56 * activity.getResources().getDisplayMetrics().density);
+                host.addView(bar, new FrameLayout.LayoutParams(400, height));
+                View content = new View(activity);
+                host.addView(content, new FrameLayout.LayoutParams(400, 800));
+
+                BrowserToolbarController controller = new BrowserToolbarController(bar, content);
+                controller.attachBrowser(null, () -> true);
+                controller.reset(true, 200);
+                assertEquals(height, content.getTranslationY(), 0.5f);
+
+                int slop = android.view.ViewConfiguration.get(activity).getScaledTouchSlop();
+                long down = android.os.SystemClock.uptimeMillis();
+                float startY = 500f;
+                android.view.MotionEvent evDown = android.view.MotionEvent.obtain(down, down, android.view.MotionEvent.ACTION_DOWN, 200f, startY, 0);
+                controller.onPreDispatchTouch(evDown);
+                evDown.recycle();
+
+                float step = height * 0.4f;
+                android.view.MotionEvent evMove1 = android.view.MotionEvent.obtain(down, down + 16, android.view.MotionEvent.ACTION_MOVE, 200f, startY - slop - step, 0);
+                controller.onPreDispatchTouch(evMove1);
+                evMove1.recycle();
+                assertEquals(-step, bar.getTranslationY(), 1.5f);
+                assertEquals(height - step, content.getTranslationY(), 1.5f);
+                assertEquals(0, ((FrameLayout.LayoutParams) content.getLayoutParams()).topMargin);
+
+                android.view.MotionEvent evMove2 = android.view.MotionEvent.obtain(down, down + 32, android.view.MotionEvent.ACTION_MOVE, 200f, startY - slop - height - 10f, 0);
+                controller.onPreDispatchTouch(evMove2);
+                evMove2.recycle();
+                android.view.MotionEvent evUp = android.view.MotionEvent.obtain(down, down + 48, android.view.MotionEvent.ACTION_UP, 200f, startY - slop - height - 10f, 0);
+                controller.onPreDispatchTouch(evUp);
+                evUp.recycle();
+
+                assertEquals(-height, bar.getTranslationY(), 0.5f);
+                assertEquals(0f, content.getTranslationY(), 0.5f);
+                assertEquals(View.INVISIBLE, bar.getVisibility());
+
+                long down2 = down + 100;
+                android.view.MotionEvent evDown2 = android.view.MotionEvent.obtain(down2, down2, android.view.MotionEvent.ACTION_DOWN, 200f, 300f, 0);
+                controller.onPreDispatchTouch(evDown2);
+                evDown2.recycle();
+                android.view.MotionEvent evMoveDown = android.view.MotionEvent.obtain(down2, down2 + 16, android.view.MotionEvent.ACTION_MOVE, 200f, 300f + slop + height + 10f, 0);
+                controller.onPreDispatchTouch(evMoveDown);
+                evMoveDown.recycle();
+                android.view.MotionEvent evUp2 = android.view.MotionEvent.obtain(down2, down2 + 32, android.view.MotionEvent.ACTION_UP, 200f, 300f + slop + height + 10f, 0);
+                controller.onPreDispatchTouch(evUp2);
+                evUp2.recycle();
+
+                assertEquals(0f, bar.getTranslationY(), 0.5f);
+                assertEquals(height, content.getTranslationY(), 0.5f);
+                assertEquals(View.VISIBLE, bar.getVisibility());
+                controller.cancel();
             });
         }
     }

@@ -273,6 +273,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		vazio = findViewById(R.id.vazio);
 		geckoView = findViewById(R.id.geckoview);
 		browserContentContainer = findViewById(R.id.browser_content_container);
+        BrowserChromeLayout chromeFrame = findViewById(R.id.browser_chrome_frame);
+        if (chromeFrame != null) chromeFrame.setToolbarController(browserToolbar);
+        if (geckoView instanceof RefreshAwareGeckoView) {
+            browserToolbar.attachBrowser((RefreshAwareGeckoView) geckoView,
+                () -> activityResumed && tela2.getVisibility() == View.VISIBLE
+                    && activePanel == null && !browserFullScreen && !pageLoading
+                    && vazio.getVisibility() != View.VISIBLE
+                    && (pageErrorView == null || pageErrorView.getVisibility() != View.VISIBLE));
+        }
 
 		text_barra = findViewById(R.id.text_barra);
 		button_menu = findViewById(R.id.button_menu);
@@ -765,6 +774,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	@Override
 	protected void onPause() {
         activityResumed = false;
+        if (browserToolbar != null) browserToolbar.cancel();
         if (extensionManager != null) extensionManager.setActive(false);
         updateBrowserActivity();
 		logDiagnostic("Ciclo de vida: onPause");
@@ -4210,6 +4220,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (!(geckoView instanceof RefreshAwareGeckoView) || browserContentContainer == null) return;
         final RefreshAwareGeckoView browser = (RefreshAwareGeckoView) geckoView;
         browser.setEligiblePage(() -> geckoScrollY <= 0 && !readerMode && hasPageForActions()
+            && (browserToolbar == null || browserToolbar.isExpanded())
             ? geckoEngine.getCurrentUri() : null);
         refreshHost = new RefreshComposeHost(this, browserContentContainer, browser, new Runnable() {
             @Override public void run() {
@@ -4429,7 +4440,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
                 @Override public void onFullScreenChanged(boolean fullScreen) {
                     browserFullScreen = fullScreen;
-                    browserToolbar.setVisible(!fullScreen && tela2.getVisibility() == View.VISIBLE, false);
+                    browserToolbar.reset(!fullScreen && tela2.getVisibility() == View.VISIBLE, geckoScrollY);
                     getWindow().getDecorView().setSystemUiVisibility(fullScreen
                         ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         : View.SYSTEM_UI_FLAG_VISIBLE);

@@ -5,7 +5,8 @@
     android:layout_height="match_parent"
     android:id="@+id/snav_snackbar_host">
 
-<FrameLayout
+<io.github.souhelin.snav.BrowserChromeLayout
+    android:id="@+id/browser_chrome_frame"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?android:attr/colorBackground">
@@ -446,5 +447,5 @@
         </LinearLayout>
     </LinearLayout>
 
-</FrameLayout>
+</io.github.souhelin.snav.BrowserChromeLayout>
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

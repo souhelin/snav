@@ -33,4 +33,24 @@ public class RefreshGeckoDecisionTest {
             PanZoomController.INPUT_RESULT_HANDLED, PanZoomController.SCROLLABLE_FLAG_NONE,
             PanZoomController.OVERSCROLL_FLAG_NONE)));
     }
+
+    @Test public void requiresVerticallyScrollablePageForDynamicToolbar() {
+        int over = PanZoomController.OVERSCROLL_FLAG_VERTICAL;
+        assertTrue(RefreshAwareGeckoView.permitsToolbarScroll(new Detail(
+            PanZoomController.INPUT_RESULT_HANDLED, PanZoomController.SCROLLABLE_FLAG_BOTTOM, over)));
+        assertTrue(RefreshAwareGeckoView.permitsToolbarScroll(new Detail(
+            PanZoomController.INPUT_RESULT_HANDLED, PanZoomController.SCROLLABLE_FLAG_TOP, over)));
+        assertTrue(RefreshAwareGeckoView.permitsToolbarScroll(new Detail(
+            PanZoomController.INPUT_RESULT_HANDLED,
+            PanZoomController.SCROLLABLE_FLAG_TOP | PanZoomController.SCROLLABLE_FLAG_BOTTOM, 0)));
+        assertFalse(RefreshAwareGeckoView.permitsToolbarScroll(null));
+        assertFalse(RefreshAwareGeckoView.permitsToolbarScroll(new Detail(
+            PanZoomController.INPUT_RESULT_HANDLED, PanZoomController.SCROLLABLE_FLAG_NONE, over)));
+        assertFalse(RefreshAwareGeckoView.permitsToolbarScroll(new Detail(
+            PanZoomController.INPUT_RESULT_HANDLED, PanZoomController.SCROLLABLE_FLAG_LEFT, over)));
+        assertFalse(RefreshAwareGeckoView.permitsToolbarScroll(new Detail(
+            PanZoomController.INPUT_RESULT_UNHANDLED, PanZoomController.SCROLLABLE_FLAG_BOTTOM, over)));
+        assertFalse(RefreshAwareGeckoView.permitsToolbarScroll(new Detail(
+            PanZoomController.INPUT_RESULT_HANDLED_CONTENT, PanZoomController.SCROLLABLE_FLAG_BOTTOM, over)));
+    }
 }
