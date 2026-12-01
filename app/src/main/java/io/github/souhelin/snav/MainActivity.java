@@ -42,8 +42,10 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.textfield.TextInputLayout;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
+import androidx.core.widget.NestedScrollView;
 import org.mozilla.geckoview.TranslationsController;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -774,6 +776,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		logDiagnostic("Ciclo de vida: onDestroy; isFinishing=" + isFinishing());
         if (geckoPrompts != null) geckoPrompts.close();
         if (browserToolbar != null) browserToolbar.cancel();
+		if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
+		activeMenuSheet = null;
 		if (activePanel != null) activePanel.dismiss();
 		wallpaperCallback = null;
 		readerRequestId++;
@@ -2011,51 +2015,229 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
     }
 
+    private BottomSheetDialog activeMenuSheet;
+
     private void showMenuBottomSheet() {
+        if (isFinishing() || isDestroyed()) return;
+        if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
         final BottomSheetDialog sheet = new BottomSheetDialog(this);
+        activeMenuSheet = sheet;
+        sheet.setOnDismissListener(dialog -> {
+            if (activeMenuSheet == sheet) activeMenuSheet = null;
+        });
+
+        final int surfaceColor = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+        final int surfaceVariantColor = themeColor(com.google.android.material.R.attr.colorSurfaceVariant, R.color.snav_outline);
+        final int onSurfaceColor = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+        final int onSurfaceVariantColor = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        final int outlineVariantColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline);
+        final int primaryContainerColor = themeColor(com.google.android.material.R.attr.colorPrimaryContainer, R.color.snav_switch_primary_container);
+        final int onPrimaryContainerColor = themeColor(com.google.android.material.R.attr.colorOnPrimaryContainer, R.color.snav_on_surface);
+        final int cardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.35f);
+        final int inactiveBadgeColor = androidx.core.graphics.ColorUtils.blendARGB(cardSurfaceColor, surfaceVariantColor, 0.6f);
+        final int dividerColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 108);
+        final int rippleColor = themeColor(android.R.attr.colorControlHighlight, R.color.colorControlHighlight);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22), dp(18), dp(22), dp(24));
-        root.addView(new BottomSheetDragHandleView(this), new LinearLayout.LayoutParams(-1, dp(42)));
-        TextView heading = new TextView(this);
-        heading.setText("Menu");
-        heading.setTextSize(21);
-        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        heading.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-        root.addView(heading);
-        addMenuSheetRow(root, R.drawable.ms_tab, "Gerenciar abas", true, new Runnable() {
-            @Override public void run() { sheet.dismiss(); showTabsBottomSheet(); }
-        });
-        addMenuSheetRow(root, R.drawable.ms_menu_book, "Biblioteca", true, new Runnable() {
-            @Override public void run() { sheet.dismiss(); showBrowserLibraryBottomSheet(false); }
-        });
+        root.setPadding(dp(16), dp(4), dp(16), dp(24));
+        root.addView(new BottomSheetDragHandleView(this), new LinearLayout.LayoutParams(-1, dp(36)));
+
+        final boolean browserVisible = tela2.getVisibility() == View.VISIBLE;
         final boolean pageAvailable = hasPageForActions();
-        boolean canStop = tela2.getVisibility() == View.VISIBLE && pageLoading
-            && isSecureOrigin(loadingPageUrl);
-        if (tela2.getVisibility() == View.VISIBLE) {
-            addMenuSheetRow(root, pageLoading ? R.drawable.ms_stop : R.drawable.ms_refresh,
-                pageLoading ? "Interromper carregamento" : "Recarregar página", pageAvailable || canStop, new Runnable() {
-                @Override public void run() { sheet.dismiss(); performLoadStop(); }
-            });
-        }
-        if (pageAvailable) {
-            addMenuSheetRow(root, R.drawable.ic_site_info_round, "Informações do site", true, () -> {
-                sheet.dismiss();
-                if (hasPageForActions()) showSiteInfoBottomSheet();
-            });
-            final String currentUrl = geckoEngine.getCurrentUri();
+        final boolean canStop = browserVisible && pageLoading && isSecureOrigin(loadingPageUrl);
+        final String currentUrl = geckoEngine == null ? null : geckoEngine.getCurrentUri();
+
+        if (browserVisible) {
+            LinearLayout topActions = new LinearLayout(this);
+            topActions.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams topActionsParams = new LinearLayout.LayoutParams(-1, -2);
+            topActionsParams.bottomMargin = dp(12);
+            root.addView(topActions, topActionsParams);
+
+            boolean canBack = (geckoEngine != null && geckoEngine.canGoBack()) || readerMode;
+            boolean canForward = geckoEngine != null && !readerMode && geckoEngine.canGoForward();
+            addMenuTopAction(topActions, R.drawable.ms_arrow_back, "Voltar", "Voltar",
+                canBack, onSurfaceColor, rippleColor, () -> {
+                    sheet.dismiss();
+                    if (readerMode) exitReaderMode();
+                    else if (geckoEngine != null && geckoEngine.canGoBack()) geckoEngine.goBack();
+                });
+            addMenuTopAction(topActions, R.drawable.ms_arrow_forward, "Avançar", "Avançar",
+                canForward, onSurfaceColor, rippleColor, () -> {
+                    sheet.dismiss();
+                    if (geckoEngine != null && geckoEngine.canGoForward()) geckoEngine.goForward();
+                });
+            addMenuTopAction(topActions, R.drawable.ms_share, "Compartilhar", "Compartilhar página",
+                pageAvailable, onSurfaceColor, rippleColor, () -> {
+                    sheet.dismiss();
+                    if (hasPageForActions() && currentUrl != null && currentUrl.equals(geckoEngine.getCurrentUri())) {
+                        shareContextAddress(currentUrl);
+                    }
+                });
+            addMenuTopAction(topActions,
+                pageLoading ? R.drawable.ms_stop : R.drawable.ms_refresh,
+                pageLoading ? "Parar" : "Atualizar",
+                pageLoading ? "Interromper carregamento" : "Recarregar página",
+                pageAvailable || canStop, onSurfaceColor, rippleColor, () -> {
+                    sheet.dismiss();
+                    performLoadStop();
+                });
+
             boolean pinned = false;
-            if (currentUrl != null) {
+            if (currentUrl != null && browserLibraryStore != null) {
                 for (BrowserLibraryStore.Entry entry : browserLibraryStore.getPinned()) {
-                    if (entry.url.equals(currentUrl)) pinned = true;
+                    if (entry.url.equals(currentUrl)) { pinned = true; break; }
                 }
             }
             final boolean alreadyPinned = pinned;
-            addMenuSheetRow(root, pinned ? R.drawable.ms_keep_off : R.drawable.ms_keep,
-                pinned ? "Desafixar da tela inicial" : "Fixar na tela inicial", pageAvailable, new Runnable() {
-                @Override public void run() {
+
+            LinearLayout pageCard = addMenuGroupCard(root, cardSurfaceColor, 12);
+            addMenuCardRow(pageCard, R.drawable.ms_bookmark_add, "Salvar nos favoritos", null,
+                null, false, 0, pageAvailable, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
                     sheet.dismiss();
-                    if (!hasPageForActions() || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
+                    if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
+                    if (browserLibraryStore.addBookmark(currentPageTitle, currentUrl))
+                        showFeedback("Salvo nos favoritos", null, null);
+                    else Toast.makeText(MainActivity.this, "Não foi possível salvar nos favoritos", Toast.LENGTH_SHORT).show();
+                });
+            addMenuCardDivider(pageCard, dividerColor);
+            addMenuCardRow(pageCard, R.drawable.ic_site_info_round, "Informações do site", null,
+                null, false, 0, pageAvailable, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                    sheet.dismiss();
+                    if (hasPageForActions()) showSiteInfoBottomSheet();
+                });
+            addMenuCardDivider(pageCard, dividerColor);
+            addMenuCardRow(pageCard, R.drawable.ms_text_snippet, "Modo de leitura", null,
+                readerMode ? "Ativado" : "Desativado", readerMode, 0, pageAvailable,
+                onSurfaceColor, onSurfaceVariantColor, primaryContainerColor, onPrimaryContainerColor,
+                inactiveBadgeColor, () -> {
+                    sheet.dismiss();
+                    if (hasPageForActions()) showReaderOptionsBottomSheet();
+                });
+            addMenuCardDivider(pageCard, dividerColor);
+
+            final int enabledExtCount = extensionManager == null ? 0 : extensionManager.enabledCount();
+            final String extSubtitle = enabledExtCount == 0
+                ? "Gerenciar complementos"
+                : (enabledExtCount == 1 ? "1 extensão ativada" : enabledExtCount + " extensões ativadas");
+            final ImageView[] extChevronHolder = new ImageView[1];
+            final LinearLayout extExpanded = new LinearLayout(this);
+            extExpanded.setOrientation(LinearLayout.VERTICAL);
+            extExpanded.setVisibility(View.GONE);
+
+            final LinearLayout extHeaderRow = createMenuCardRowView(
+                R.drawable.ms_extension, "Extensões", extSubtitle, null, false,
+                R.drawable.ms_expand_more, true, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, extChevronHolder, null);
+            extHeaderRow.setContentDescription("Extensões. " + extSubtitle + ". Recolhido");
+            pageCard.addView(extHeaderRow, new LinearLayout.LayoutParams(-1, -2));
+
+            List<ExtensionManager.MenuEntry> extItems = extensionManager == null
+                ? Collections.emptyList() : extensionManager.menuEntries(pageAvailable);
+            for (final ExtensionManager.MenuEntry extItem : extItems) {
+                addMenuCardDivider(extExpanded, dividerColor);
+                final ImageView[] leadingHolder = new ImageView[1];
+                LinearLayout extRow = createMenuCardRowView(
+                    R.drawable.ms_extension, extItem.title, extItem.subtitle, null, false,
+                    extItem.hasAction ? R.drawable.ms_open_in_browser : R.drawable.ms_tune,
+                    true, onSurfaceColor, onSurfaceVariantColor,
+                    primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, null, leadingHolder);
+                extRow.setOnClickListener(v -> {
+                    sheet.dismiss();
+                    if (extensionManager != null) extensionManager.triggerMenuEntry(extItem.extension, hasPageForActions());
+                });
+                extExpanded.addView(extRow, new LinearLayout.LayoutParams(-1, -2));
+                if (extItem.extension != null && extItem.extension.metaData != null
+                    && extItem.extension.metaData.icon != null && leadingHolder[0] != null) {
+                    final ImageView targetIcon = leadingHolder[0];
+                    extItem.extension.metaData.icon.getBitmap(dp(24)).accept(bitmap -> {
+                        if (bitmap != null && !isFinishing() && !isDestroyed() && sheet.isShowing()) {
+                            targetIcon.setImageTintList(null);
+                            targetIcon.setImageBitmap(bitmap);
+                        }
+                    }, error -> { });
+                }
+            }
+            addMenuCardDivider(extExpanded, dividerColor);
+            LinearLayout manageExtensionsRow = new LinearLayout(this);
+            manageExtensionsRow.setOrientation(LinearLayout.HORIZONTAL);
+            manageExtensionsRow.setGravity(Gravity.CENTER_VERTICAL);
+            manageExtensionsRow.setMinimumHeight(dp(50));
+            manageExtensionsRow.setPadding(dp(56), dp(12), dp(16), dp(12));
+            applyMenuRowRipple(manageExtensionsRow);
+            TextView manageExtLabel = new TextView(this);
+            manageExtLabel.setText("Gerenciar extensões");
+            manageExtLabel.setTextSize(14);
+            manageExtLabel.setTextColor(onSurfaceColor);
+            manageExtLabel.setMaxLines(1);
+            manageExtLabel.setEllipsize(TextUtils.TruncateAt.END);
+            manageExtensionsRow.addView(manageExtLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+            ImageView manageExtTrailing = new ImageView(this);
+            manageExtTrailing.setImageResource(R.drawable.ms_tune);
+            manageExtTrailing.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+            manageExtTrailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams manageTrailingParams = new LinearLayout.LayoutParams(dp(22), dp(22));
+            manageTrailingParams.setMarginStart(dp(12));
+            manageExtensionsRow.addView(manageExtTrailing, manageTrailingParams);
+            manageExtensionsRow.setClickable(true);
+            manageExtensionsRow.setFocusable(true);
+            manageExtensionsRow.setOnClickListener(v -> {
+                sheet.dismiss();
+                if (extensionManager != null) extensionManager.show();
+            });
+            extExpanded.addView(manageExtensionsRow, new LinearLayout.LayoutParams(-1, -2));
+            pageCard.addView(extExpanded, new LinearLayout.LayoutParams(-1, -2));
+
+            extHeaderRow.setOnClickListener(v -> {
+                boolean opening = extExpanded.getVisibility() != View.VISIBLE;
+                extExpanded.setVisibility(opening ? View.VISIBLE : View.GONE);
+                if (extChevronHolder[0] != null) {
+                    extChevronHolder[0].setImageResource(opening ? R.drawable.ms_expand_less : R.drawable.ms_expand_more);
+                }
+                extHeaderRow.setContentDescription("Extensões. " + extSubtitle + (opening ? ". Expandido" : ". Recolhido"));
+            });
+
+            final View maisDivider = addMenuCardDivider(pageCard, dividerColor);
+            final LinearLayout maisExpanded = new LinearLayout(this);
+            maisExpanded.setOrientation(LinearLayout.VERTICAL);
+            maisExpanded.setVisibility(View.GONE);
+
+            final LinearLayout maisRow = createMenuCardRowView(
+                R.drawable.ms_more_horiz, "Mais", null, null, false,
+                R.drawable.ms_expand_more, true, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, null, null);
+            maisRow.setContentDescription("Mais ações da página");
+            pageCard.addView(maisRow, new LinearLayout.LayoutParams(-1, -2));
+
+            addMenuCardDivider(maisExpanded, dividerColor);
+            addMenuCardRow(maisExpanded, R.drawable.ms_translate, "Traduzir página", null,
+                null, false, 0, pageAvailable, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                    sheet.dismiss();
+                    if (hasPageForActions()) showTranslationBottomSheet();
+                });
+            addMenuCardDivider(maisExpanded, dividerColor);
+            addMenuCardRow(maisExpanded, R.drawable.ms_content_copy, "Copiar link", null,
+                null, false, 0, pageAvailable, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                    sheet.dismiss();
+                    if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
+                    ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Link", currentUrl));
+                        showFeedback("Link copiado", null, null);
+                    }
+                });
+            addMenuCardDivider(maisExpanded, dividerColor);
+            addMenuCardRow(maisExpanded, alreadyPinned ? R.drawable.ms_keep_off : R.drawable.ms_keep,
+                alreadyPinned ? "Desafixar da tela inicial" : "Fixar na tela inicial", null,
+                null, false, 0, pageAvailable, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                    sheet.dismiss();
+                    if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
                     if (alreadyPinned) browserLibraryStore.unpin(currentUrl);
                     else if (!browserLibraryStore.pin(currentPageTitle, currentUrl)) {
                         Toast.makeText(MainActivity.this, "Fixe até 4 páginas", Toast.LENGTH_SHORT).show();
@@ -2063,63 +2245,303 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     }
                     refreshHomeShortcuts();
                     Toast.makeText(MainActivity.this, alreadyPinned ? "Página desafixada" : "Página fixada", Toast.LENGTH_SHORT).show();
-                }
-            });
-            addMenuSheetRow(root, R.drawable.ms_bookmark_add, "Salvar nos favoritos", pageAvailable, new Runnable() {
-                @Override public void run() {
+                });
+            addMenuCardDivider(maisExpanded, dividerColor);
+            addMenuCardRow(maisExpanded, R.drawable.ms_open_in_browser, "Abrir em outro navegador", null,
+                null, false, 0, pageAvailable, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
                     sheet.dismiss();
-                    if (!hasPageForActions() || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
-                    if (browserLibraryStore.addBookmark(currentPageTitle, currentUrl))
-                        showFeedback("Salvo nos favoritos", null, null);
-                    else Toast.makeText(MainActivity.this, "Não foi possível salvar nos favoritos", Toast.LENGTH_SHORT).show();
-                }
-            });
-            addMenuSheetRow(root, R.drawable.ms_content_copy, "Copiar link", pageAvailable, new Runnable() {
-                @Override public void run() {
-                    sheet.dismiss();
-                    if (!hasPageForActions() || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
-                    ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (clipboard != null) {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Link", currentUrl));
-                        showFeedback("Link copiado", null, null);
-                    }
-                }
-            });
-            addMenuSheetRow(root, R.drawable.ms_translate, "Traduzir página", pageAvailable, new Runnable() {
-                @Override public void run() { sheet.dismiss(); if (hasPageForActions()) showTranslationBottomSheet(); }
-            });
-            addMenuSheetRow(root, R.drawable.ms_text_snippet, "Modo de leitura", pageAvailable, new Runnable() {
-                @Override public void run() { sheet.dismiss(); if (hasPageForActions()) showReaderOptionsBottomSheet(); }
-            });
-            addMenuSheetRow(root, R.drawable.ms_open_in_browser, "Abrir em outro navegador", pageAvailable, new Runnable() {
-                @Override public void run() {
-                    sheet.dismiss();
-                    if (!hasPageForActions() || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
+                    if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
                     Intent external = new Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl));
                     try { startActivity(external); }
                     catch (ActivityNotFoundException error) { Toast.makeText(MainActivity.this, "Nenhum navegador disponível", Toast.LENGTH_SHORT).show(); }
-                }
+                });
+            pageCard.addView(maisExpanded, new LinearLayout.LayoutParams(-1, -2));
+
+            maisRow.setOnClickListener(v -> {
+                maisDivider.setVisibility(View.GONE);
+                maisRow.setVisibility(View.GONE);
+                maisExpanded.setVisibility(View.VISIBLE);
             });
+        } else {
+            LinearLayout homeExtCard = addMenuGroupCard(root, cardSurfaceColor, 12);
+            addMenuCardRow(homeExtCard, R.drawable.ms_extension, "Extensões", null,
+                null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                    sheet.dismiss();
+                    if (extensionManager != null) extensionManager.show();
+                });
         }
-        addMenuSheetRow(root, R.drawable.ms_add_box, "Configurar atalhos", true, new Runnable() {
-            @Override public void run() { sheet.dismiss(); showShortcutMenu(null, false); }
-        });
-        addMenuSheetRow(root, R.drawable.ms_build, "Ferramentas", true, new Runnable() {
-            @Override public void run() {
+
+        LinearLayout quickTiles = new LinearLayout(this);
+        quickTiles.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams quickTilesParams = new LinearLayout.LayoutParams(-1, -2);
+        quickTilesParams.bottomMargin = dp(12);
+        root.addView(quickTiles, quickTilesParams);
+
+        addMenuQuickTile(quickTiles, R.drawable.ms_history, "Histórico", "Abrir histórico",
+            cardSurfaceColor, onSurfaceColor, onSurfaceVariantColor, rippleColor, true, () -> {
                 sheet.dismiss();
-                toolsOpenedFromBrowser = tela2.getVisibility() == View.VISIBLE;
+                showBrowserLibraryBottomSheet(true);
+            });
+        addMenuQuickTile(quickTiles, R.drawable.ms_bookmark, "Favoritos", "Abrir favoritos",
+            cardSurfaceColor, onSurfaceColor, onSurfaceVariantColor, rippleColor, true, () -> {
+                sheet.dismiss();
+                showBrowserLibraryBottomSheet(false);
+            });
+        addMenuQuickTile(quickTiles, R.drawable.ms_download, "Downloads", "Abrir downloads",
+            cardSurfaceColor, onSurfaceColor, onSurfaceVariantColor, rippleColor, true, () -> {
+                sheet.dismiss();
+                showDownloadsBottomSheet();
+            });
+        int openTabs = Math.max(1, browserTabs.size());
+        addMenuQuickTile(quickTiles, R.drawable.ms_tab, "Abas",
+            "Gerenciar abas, " + openTabs + (openTabs == 1 ? " aba aberta" : " abas abertas"),
+            cardSurfaceColor, onSurfaceColor, onSurfaceVariantColor, rippleColor, false, () -> {
+                sheet.dismiss();
+                showTabsBottomSheet();
+            });
+
+        LinearLayout settingsCard = addMenuGroupCard(root, cardSurfaceColor, 0);
+        addMenuCardRow(settingsCard, R.drawable.ms_add_box, "Configurar atalhos", null,
+            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+            primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                sheet.dismiss();
+                showShortcutMenu(null, false);
+            });
+        addMenuCardDivider(settingsCard, dividerColor);
+        addMenuCardRow(settingsCard, R.drawable.ms_build, "Ferramentas", null,
+            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+            primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                sheet.dismiss();
+                toolsOpenedFromBrowser = browserVisible;
                 showScreen(3);
-            }
-        });
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+            });
+
+        NestedScrollView scroll = new NestedScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(root, new FrameLayout.LayoutParams(-1, -2));
         sheet.setContentView(scroll);
         sheet.show();
         View sheetSurface = sheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
-        if (sheetSurface != null) sheetSurface.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
-            themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface)));
+        if (sheetSurface != null) {
+            sheetSurface.setBackgroundTintList(ColorStateList.valueOf(surfaceColor));
+        }
         sheet.getBehavior().setState(BottomSheetBehavior.STATE_EXPANDED);
         sheet.getBehavior().setSkipCollapsed(true);
+    }
+
+    private LinearLayout addMenuGroupCard(LinearLayout parent, int cardSurfaceColor, int bottomMarginDp) {
+        MaterialCardView card = new MaterialCardView(this);
+        card.setRadius(dp(16));
+        card.setCardElevation(0f);
+        card.setMaxCardElevation(0f);
+        card.setStrokeWidth(0);
+        card.setCardBackgroundColor(cardSurfaceColor);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        card.addView(content, new FrameLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(bottomMarginDp);
+        parent.addView(card, params);
+        return content;
+    }
+
+    private View addMenuCardDivider(LinearLayout parent, int dividerColor) {
+        View divider = new View(this);
+        divider.setBackgroundColor(dividerColor);
+        parent.addView(divider, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.75f))));
+        return divider;
+    }
+
+    private void applyMenuRowRipple(View target) {
+        TypedValue ripple = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+            target.setBackgroundResource(ripple.resourceId);
+        }
+    }
+
+    private void addMenuTopAction(LinearLayout parent, int iconRes, String label, String description,
+        boolean enabled, int onSurfaceColor, int rippleColor, final Runnable action) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setMinimumHeight(dp(56));
+        item.setPadding(dp(4), dp(8), dp(4), dp(8));
+        if (enabled) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.RECTANGLE);
+            mask.setCornerRadius(dp(12));
+            mask.setColor(Color.WHITE);
+            item.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask));
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setContentDescription(description);
+            item.setOnClickListener(v -> action.run());
+        } else {
+            item.setEnabled(false);
+            item.setAlpha(0.38f);
+            item.setContentDescription(description + ". Indisponível");
+        }
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setImageTintList(ColorStateList.valueOf(onSurfaceColor));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        item.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextSize(12);
+        text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        text.setTextColor(onSurfaceColor);
+        text.setGravity(Gravity.CENTER);
+        text.setMaxLines(1);
+        text.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(-1, -2);
+        textParams.topMargin = dp(4);
+        item.addView(text, textParams);
+
+        parent.addView(item, new LinearLayout.LayoutParams(0, -2, 1f));
+    }
+
+    private void addMenuQuickTile(LinearLayout parent, int iconRes, String label, String description,
+        int cardSurfaceColor, int onSurfaceColor, int onSurfaceVariantColor, int rippleColor,
+        boolean addEndGap, final Runnable action) {
+        MaterialCardView tile = new MaterialCardView(this);
+        tile.setRadius(dp(12));
+        tile.setCardElevation(0f);
+        tile.setMaxCardElevation(0f);
+        tile.setStrokeWidth(0);
+        tile.setCardBackgroundColor(cardSurfaceColor);
+        tile.setRippleColor(ColorStateList.valueOf(rippleColor));
+        tile.setClickable(true);
+        tile.setFocusable(true);
+        tile.setContentDescription(description);
+        tile.setOnClickListener(v -> action.run());
+
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setGravity(Gravity.CENTER);
+        inner.setMinimumHeight(dp(72));
+        inner.setPadding(dp(4), dp(12), dp(4), dp(12));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        inner.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextSize(12);
+        text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        text.setTextColor(onSurfaceColor);
+        text.setGravity(Gravity.CENTER);
+        text.setMaxLines(1);
+        text.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(-1, -2);
+        textParams.topMargin = dp(6);
+        inner.addView(text, textParams);
+
+        tile.addView(inner, new FrameLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (addEndGap) tileParams.setMarginEnd(dp(8));
+        parent.addView(tile, tileParams);
+    }
+
+    private void addMenuCardRow(LinearLayout parent, int iconRes, String title, String subtitle,
+        String badgeText, boolean badgeActive, int trailingIconRes, boolean enabled,
+        int onSurfaceColor, int onSurfaceVariantColor, int primaryContainerColor,
+        int onPrimaryContainerColor, int inactiveBadgeColor, final Runnable action) {
+        LinearLayout row = createMenuCardRowView(iconRes, title, subtitle, badgeText, badgeActive,
+            trailingIconRes, enabled, onSurfaceColor, onSurfaceVariantColor,
+            primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, null, null);
+        if (enabled && action != null) {
+            row.setOnClickListener(v -> action.run());
+        }
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private LinearLayout createMenuCardRowView(int iconRes, String title, String subtitle,
+        String badgeText, boolean badgeActive, int trailingIconRes, boolean enabled,
+        int onSurfaceColor, int onSurfaceVariantColor, int primaryContainerColor,
+        int onPrimaryContainerColor, int inactiveBadgeColor, ImageView[] trailingOut, ImageView[] leadingOut) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(subtitle == null ? 52 : 58));
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        if (enabled) {
+            applyMenuRowRipple(row);
+            row.setClickable(true);
+            row.setFocusable(true);
+        } else {
+            row.setEnabled(false);
+            row.setAlpha(0.38f);
+            row.setContentDescription(title + ". Abra uma página para usar esta ação");
+        }
+
+        ImageView leading = new ImageView(this);
+        leading.setImageResource(iconRes);
+        leading.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+        leading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(leading, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        if (leadingOut != null && leadingOut.length > 0) leadingOut[0] = leading;
+
+        LinearLayout textBox = new LinearLayout(this);
+        textBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams textBoxParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        textBoxParams.setMarginStart(dp(16));
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextSize(15);
+        titleView.setTextColor(onSurfaceColor);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        textBox.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView subView = new TextView(this);
+            subView.setText(subtitle);
+            subView.setTextSize(12);
+            subView.setTextColor(onSurfaceVariantColor);
+            subView.setMaxLines(1);
+            subView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
+            subParams.topMargin = dp(2);
+            textBox.addView(subView, subParams);
+        }
+        row.addView(textBox, textBoxParams);
+
+        if (badgeText != null && !badgeText.isEmpty()) {
+            TextView badge = new TextView(this);
+            badge.setText(badgeText);
+            badge.setTextSize(12);
+            badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            badge.setTextColor(badgeActive ? onPrimaryContainerColor : onSurfaceVariantColor);
+            badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setShape(GradientDrawable.RECTANGLE);
+            badgeBg.setCornerRadius(dp(8));
+            badgeBg.setColor(badgeActive ? primaryContainerColor : inactiveBadgeColor);
+            badge.setBackground(badgeBg);
+            LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(-2, -2);
+            badgeParams.setMarginStart(dp(12));
+            row.addView(badge, badgeParams);
+        }
+
+        if (trailingIconRes != 0) {
+            ImageView trailing = new ImageView(this);
+            trailing.setImageResource(trailingIconRes);
+            trailing.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+            trailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams trailingParams = new LinearLayout.LayoutParams(dp(22), dp(22));
+            trailingParams.setMarginStart(dp(12));
+            row.addView(trailing, trailingParams);
+            if (trailingOut != null && trailingOut.length > 0) trailingOut[0] = trailing;
+        }
+
+        return row;
     }
 
     private void addMenuSheetRow(LinearLayout parent, int iconRes, String label, boolean enabled, final Runnable action) {

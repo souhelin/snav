@@ -18,6 +18,7 @@
         <item name="colorOutlineVariant">@color/snav_outline</item>
         <item name="colorError">@color/snav_error</item>
         <item name="android:colorBackground">@color/snav_background</item>
+        <item name="bottomSheetDialogTheme">@style/SnavBottomSheetDialog</item>
         <item name="android:statusBarColor">@color/snav_background</item>
         <item name="android:navigationBarColor">@color/snav_surface</item>
         <item name="android:windowLightStatusBar">false</item>

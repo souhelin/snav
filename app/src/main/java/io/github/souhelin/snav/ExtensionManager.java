@@ -504,6 +504,68 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         if (popupDialog != null) popupDialog.dismiss();
     }
 
+    static final class MenuEntry {
+        final WebExtension extension;
+        final String title;
+        final String subtitle;
+        final boolean hasAction;
+        MenuEntry(WebExtension extension, String title, String subtitle, boolean hasAction) {
+            this.extension = extension;
+            this.title = title;
+            this.subtitle = subtitle;
+            this.hasAction = hasAction;
+        }
+    }
+
+    private WebExtension.Action activeActionFor(String id) {
+        WebExtension.Action browser = resolved(browserActions.get(id), browserOverrides.get(id));
+        if (browser != null && Boolean.TRUE.equals(browser.enabled)) return browser;
+        WebExtension.Action page = resolved(pageActions.get(id), pageOverrides.get(id));
+        if (page != null && Boolean.TRUE.equals(page.enabled)) return page;
+        return null;
+    }
+
+    int enabledCount() {
+        if (closed) return 0;
+        int count = 0;
+        for (WebExtension ext : registered.values()) {
+            if (ext != null && ext.metaData != null && ext.metaData.enabled) count++;
+        }
+        return count;
+    }
+
+    List<MenuEntry> menuEntries(boolean pageAvailable) {
+        List<MenuEntry> items = new ArrayList<>();
+        if (closed) return items;
+        for (Map.Entry<String, WebExtension> item : registered.entrySet()) {
+            WebExtension ext = item.getValue();
+            if (ext == null || ext.metaData == null || !ext.metaData.enabled) continue;
+            WebExtension.Action action = pageAvailable ? activeActionFor(item.getKey()) : null;
+            boolean actionable = action != null;
+            String extName = name(ext);
+            String actionTitle = actionable && action.title != null && !action.title.trim().isEmpty()
+                ? action.title.trim() : null;
+            String sub = actionable
+                ? (actionTitle != null && !actionTitle.equalsIgnoreCase(extName) ? actionTitle : "Executar nesta página")
+                : (ext.metaData.description != null && !ext.metaData.description.trim().isEmpty()
+                    ? ext.metaData.description.trim() : "Gerenciar extensão");
+            items.add(new MenuEntry(ext, extName, sub, actionable));
+        }
+        return items;
+    }
+
+    void triggerMenuEntry(WebExtension extension, boolean pageAvailable) {
+        if (closed || owner() == null || extension == null) return;
+        if (pageAvailable) {
+            WebExtension.Action action = activeActionFor(extension.id);
+            if (action != null) {
+                action.click();
+                return;
+            }
+        }
+        details(extension);
+    }
+
     void showActions() {
         Activity a = owner(); if (a == null) return;
         List<WebExtension.Action> actions = new ArrayList<>();

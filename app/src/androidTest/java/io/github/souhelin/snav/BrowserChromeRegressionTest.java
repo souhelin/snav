@@ -88,4 +88,99 @@ public class BrowserChromeRegressionTest {
             });
         }
     }
+
+    private static android.widget.TextView findVisibleText(View view, String expected) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return null;
+        if (view instanceof android.widget.TextView) {
+            CharSequence text = ((android.widget.TextView) view).getText();
+            if (text != null && expected.equals(text.toString())) return (android.widget.TextView) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                android.widget.TextView match = findVisibleText(group.getChildAt(i), expected);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    private static View clickableAncestor(View view) {
+        View current = view;
+        while (current != null && !current.isClickable()) {
+            current = current.getParent() instanceof View ? (View) current.getParent() : null;
+        }
+        return current;
+    }
+
+    private static void openMenu(MainActivity activity) {
+        try {
+            java.lang.reflect.Method method = MainActivity.class.getDeclaredMethod("showMenuBottomSheet");
+            method.setAccessible(true);
+            method.invoke(activity);
+        } catch (Exception error) { throw new AssertionError(error); }
+    }
+
+    @Test public void menuSheetUsesGroupedMd3StructureWithOnlySnavFeatures() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                screen(activity, 1);
+                openMenu(activity);
+                com.google.android.material.bottomsheet.BottomSheetDialog homeSheet =
+                    (com.google.android.material.bottomsheet.BottomSheetDialog) field(activity, "activeMenuSheet");
+                assertNotNull(homeSheet);
+                View homeRoot = homeSheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+                assertNotNull(homeRoot);
+                for (String label : new String[]{"Extensões", "Histórico", "Favoritos", "Downloads", "Abas", "Configurar atalhos", "Ferramentas"}) {
+                    assertNotNull("Esperado no menu inicial: " + label, findVisibleText(homeRoot, label));
+                }
+                for (String absent : new String[]{"Voltar", "Avançar", "Compartilhar", "Mais", "VPN", "Senhas", "Site de computador", "Entrar", "Imprimir"}) {
+                    assertNull("Não deve existir no menu inicial: " + absent, findVisibleText(homeRoot, absent));
+                }
+                homeSheet.dismiss();
+
+                screen(activity, 2);
+                openMenu(activity);
+                com.google.android.material.bottomsheet.BottomSheetDialog browserSheet =
+                    (com.google.android.material.bottomsheet.BottomSheetDialog) field(activity, "activeMenuSheet");
+                assertNotNull(browserSheet);
+                View browserRoot = browserSheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+                assertNotNull(browserRoot);
+                for (String label : new String[]{"Voltar", "Avançar", "Compartilhar",
+                    "Salvar nos favoritos", "Informações do site", "Modo de leitura",
+                    "Extensões", "Mais", "Histórico", "Favoritos", "Downloads", "Abas",
+                    "Configurar atalhos", "Ferramentas"}) {
+                    assertNotNull("Esperado no menu de navegação: " + label, findVisibleText(browserRoot, label));
+                }
+                assertTrue("Ação de recarregar/parar deve estar visível",
+                    findVisibleText(browserRoot, "Atualizar") != null || findVisibleText(browserRoot, "Parar") != null);
+                assertTrue("Badge do modo de leitura deve estar visível",
+                    findVisibleText(browserRoot, "Desativado") != null || findVisibleText(browserRoot, "Ativado") != null);
+                for (String unsupported : new String[]{"VPN", "Senhas", "Site de computador", "Entrar", "Imprimir", "Salvar como PDF"}) {
+                    assertNull("Função inexistente no Snav não deve aparecer: " + unsupported, findVisibleText(browserRoot, unsupported));
+                }
+                assertNull(findVisibleText(browserRoot, "Gerenciar extensões"));
+                assertNull(findVisibleText(browserRoot, "Traduzir página"));
+
+                View extClick = clickableAncestor(findVisibleText(browserRoot, "Extensões"));
+                assertNotNull(extClick);
+                extClick.performClick();
+                assertNotNull(findVisibleText(browserRoot, "Gerenciar extensões"));
+                extClick.performClick();
+                assertNull(findVisibleText(browserRoot, "Gerenciar extensões"));
+
+                View maisClick = clickableAncestor(findVisibleText(browserRoot, "Mais"));
+                assertNotNull(maisClick);
+                maisClick.performClick();
+                assertNull(findVisibleText(browserRoot, "Mais"));
+                for (String expanded : new String[]{"Traduzir página", "Copiar link", "Abrir em outro navegador"}) {
+                    assertNotNull("Esperado ao expandir Mais: " + expanded, findVisibleText(browserRoot, expanded));
+                }
+                assertTrue("Ação de fixar/desafixar deve estar visível ao expandir Mais",
+                    findVisibleText(browserRoot, "Fixar na tela inicial") != null
+                        || findVisibleText(browserRoot, "Desafixar da tela inicial") != null);
+                browserSheet.dismiss();
+            });
+        }
+    }
 }
