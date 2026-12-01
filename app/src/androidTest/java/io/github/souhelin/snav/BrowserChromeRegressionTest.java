@@ -699,6 +699,7 @@ public class BrowserChromeRegressionTest {
                     invoke(activity, "closeAllBrowserTabs", new Class<?>[0]);
                     invoke(activity, "refreshHomeShortcuts", new Class<?>[0]);
                     invoke(activity, "updateHomePrivacyPill", new Class<?>[0]);
+                    invoke(activity, "dismissHomeSearchKeyboard", new Class<?>[0]);
                 }
             });
         }

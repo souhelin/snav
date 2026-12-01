@@ -402,7 +402,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		if (clearSearchButton != null) {
 			clearSearchButton.setOnClickListener(view -> {
 				edittext1.setText("");
-				openSearchScreen();
+				if (edittext1.hasFocus()) {
+					showSearchKeyboard();
+				}
 			});
 		}
 
@@ -416,10 +418,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			});
 		}
 		if (homeTabsButton != null) {
-			homeTabsButton.setOnClickListener(view -> showTabsBottomSheet());
+			homeTabsButton.setOnClickListener(view -> {
+				dismissHomeSearchKeyboard();
+				showTabsBottomSheet();
+			});
 		}
 		if (homePrivacyButton != null) {
-			homePrivacyButton.setOnClickListener(view -> openPrivacyToolsPanel());
+			homePrivacyButton.setOnClickListener(view -> {
+				dismissHomeSearchKeyboard();
+				openPrivacyToolsPanel();
+			});
 		}
 		
 		linear_b.setOnClickListener(new View.OnClickListener() {
@@ -2372,6 +2380,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         LinearLayout privacy = findViewById(R.id.tools_privacy);
         if (tools == null || privacy == null) return;
         openToolDestinationPanel(tools, privacy, "Privacidade e conteúdo");
+    }
+
+    private void dismissHomeSearchKeyboard() {
+        if (edittext1 == null) return;
+        edittext1.clearFocus();
+        android.view.inputmethod.InputMethodManager keyboard =
+            (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (keyboard != null) {
+            keyboard.hideSoftInputFromWindow(edittext1.getWindowToken(), 0);
+        }
     }
 
     private void captureActiveTabState() {
