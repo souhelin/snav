@@ -74,4 +74,27 @@ public class BrowserLibraryStoreTest {
         store.unpin("https://example.com/b");
     }
 
+    @Test public void recentSearchesDeduplicatePersistAndClearWithHistory() {
+        store.addRecentSearch("  material design 3  ");
+        store.addRecentSearch("geckoview android");
+        store.addRecentSearch("Material Design 3");
+        store.addRecentSearch("   ");
+
+        BrowserLibraryStore restored = new BrowserLibraryStore(isolatedContext);
+        assertEquals(2, restored.getRecentSearches().size());
+        assertEquals("Material Design 3", restored.getRecentSearches().get(0));
+        assertEquals("geckoview android", restored.getRecentSearches().get(1));
+
+        assertTrue(restored.removeRecentSearch("GECKOVIEW ANDROID"));
+        assertEquals(1, restored.getRecentSearches().size());
+        assertEquals("Material Design 3", restored.getRecentSearches().get(0));
+
+        restored.addRecentSearch("privacidade https");
+        restored.addVisit("Example", "https://example.com");
+        restored.clearHistory();
+
+        assertTrue(restored.getHistory().isEmpty());
+        assertTrue(restored.getRecentSearches().isEmpty());
+    }
+
 }

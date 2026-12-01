@@ -35,7 +35,7 @@ public class AdaptiveDestinationsTest {
                 invoke(activity, "refreshHomeShortcuts", new Class<?>[0]);
                 View card = (View) activity.findViewById(R.id.home_shortcuts).getParent();
                 assertEquals(View.GONE, card.getVisibility());
-                assertTrue(activity.findViewById(R.id.wallpaper_credit) instanceof com.google.android.material.button.MaterialButton);
+                assertEquals(0, activity.getResources().getIdentifier("wallpaper_credit", "id", activity.getPackageName()));
             });
         } finally {
             prefs.edit().putBoolean("home_show_pinned", pinned).putBoolean("home_show_recent", recent)

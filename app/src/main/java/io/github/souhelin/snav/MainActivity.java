@@ -144,7 +144,6 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private LinearLayout linear_limpar_dados2;
 
 	private MaterialSwitch checkbox_brilho;
-	private MaterialSwitch checkbox_wallpaper;
     private LinearLayout homeShortcuts;
     private View pageErrorView;
     private String failedPageUrl;
@@ -155,8 +154,6 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private final android.util.LruCache<String, Bitmap> faviconCache = new android.util.LruCache<>(24);
     private final Set<String> faviconRequests = new HashSet<>();
     private final Set<String> faviconAttempted = new HashSet<>();
-	private UnsplashWallpaperManager wallpaperManager;
-	private UnsplashWallpaperManager.Callback wallpaperCallback;
     private ExtensionManager extensionManager;
     private Uri pendingExtensionFile;
 	private MaterialSwitch checkbox_javascript2;
@@ -167,12 +164,21 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private final ArrayList<BrowserTab> browserTabs = new ArrayList<>();
 	private int activeBrowserTab = 0;
 	private TextView tabCounterButton;
+	private TextView toolbarTabCounterButton;
+	private View browserAddressPill;
+	private ImageButton toolbarSiteInfoButton;
+	private ImageButton toolbarReaderButton;
+	private ImageButton toolbarNewTabButton;
+	private View toolbarTabsButton;
+	private LinearLayout searchScreenOverlay;
+	private View searchTopBar;
+	private LinearLayout searchSuggestionsContainer;
+	private int searchReturnScreen = 1;
 	private View homeTopBar;
 	private View homeTabsButton;
 	private ImageButton homeMenuButton;
 	private ImageButton clearSearchButton;
 	private MaterialButton homePrivacyButton;
-	private boolean homeWallpaperPhotoActive = false;
 	private boolean homeShortcutsExpanded = false;
 	private static final String STATE_BROWSER_TABS = "snav_browser_tabs";
 	private static final String STATE_ACTIVE_TAB = "snav_active_tab";
@@ -306,12 +312,19 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (geckoView instanceof RefreshAwareGeckoView) {
             browserToolbar.attachBrowser((RefreshAwareGeckoView) geckoView,
                 () -> activityResumed && tela2.getVisibility() == View.VISIBLE
-                    && activePanel == null && !isInBrowserFullScreenOrPip() && !pageLoading
+                    && activePanel == null && !isSearchScreenVisible()
+                    && !isInBrowserFullScreenOrPip() && !pageLoading
                     && vazio.getVisibility() != View.VISIBLE
                     && (pageErrorView == null || pageErrorView.getVisibility() != View.VISIBLE));
         }
 
 		text_barra = findViewById(R.id.text_barra);
+		browserAddressPill = findViewById(R.id.browser_address_pill);
+		toolbarSiteInfoButton = findViewById(R.id.button_toolbar_site_info);
+		toolbarReaderButton = findViewById(R.id.button_toolbar_reader);
+		toolbarNewTabButton = findViewById(R.id.button_toolbar_new_tab);
+		toolbarTabsButton = findViewById(R.id.button_toolbar_tabs);
+		toolbarTabCounterButton = findViewById(R.id.text_toolbar_tab_count);
 		button_menu = findViewById(R.id.button_menu);
 		prog = findViewById(R.id.prog);
 		text1 = findViewById(R.id.text1);
@@ -325,42 +338,32 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		linear_limpar_dados2 = findViewById(R.id.linear_limpar_dados2);
 
 		checkbox_brilho = findViewById(R.id.checkbox_brilho);
-		checkbox_wallpaper = findViewById(R.id.checkbox_wallpaper);
 		homeShortcuts = findViewById(R.id.home_shortcuts);
 		homeTopBar = findViewById(R.id.home_top_bar);
 		homeTabsButton = findViewById(R.id.button_home_tabs);
 		tabCounterButton = findViewById(R.id.text_home_tab_count);
 		homeMenuButton = findViewById(R.id.button_home_menu);
+		searchScreenOverlay = findViewById(R.id.tela_pesquisa);
+		searchTopBar = findViewById(R.id.search_top_bar);
+		searchSuggestionsContainer = findViewById(R.id.search_suggestions_container);
 		clearSearchButton = findViewById(R.id.button_clear_search);
 		homePrivacyButton = findViewById(R.id.button_home_privacy);
 		checkbox_javascript2 = findViewById(R.id.checkbox_javascript2);
 		text5 = findViewById(R.id.text5);
 		Dados = getSharedPreferences("Dados", Activity.MODE_PRIVATE);
 		browserLibraryStore = new BrowserLibraryStore(this);
+		cleanupLegacyWallpaperStorage();
 		updateTabCounter();
-		updateHomeBackdropContrast(false);
+		updateAddressBarDisplay(null);
 		updateHomePrivacyPill();
 
-		checkbox_wallpaper.setChecked(Dados.getBoolean("wallpaper_enabled", true));
-		checkbox_wallpaper.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-			@Override
-			public void onCheckedChanged(CompoundButton button, boolean enabled) {
-				Dados.edit().putBoolean("wallpaper_enabled", enabled).apply();
-				if (enabled) {
-					setupUnsplashWallpaper();
-				} else {
-                    findViewById(R.id.wallpaper_credit).setVisibility(View.GONE);
-					tela1.setBackgroundColor(themeColor(android.R.attr.colorBackground, R.color.snav_background));
-					updateHomeBackdropContrast(false);
-				}
-			}
-		});
-		// setChecked() runs before the listener is registered, so explicitly
-		// apply the persisted/default enabled state on the first Activity render.
-		if (checkbox_wallpaper.isChecked()) setupUnsplashWallpaper();
         findViewById(R.id.button_tools_back).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) { returnFromTools(); }
         });
+        View searchBackButton = findViewById(R.id.button_search_back);
+        if (searchBackButton != null) {
+            searchBackButton.setOnClickListener(view -> closeSearchScreen(true));
+        }
         setupPageErrorView();
         refreshHomeShortcuts();
 
@@ -371,11 +374,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		edittext1.setFocusableInTouchMode(true);
 		edittext1.setOnFocusChangeListener(new View.OnFocusChangeListener() {
 			@Override public void onFocusChange(View view, boolean hasFocus) {
-				if (hasFocus) showSearchKeyboard();
+				if (hasFocus && isSearchScreenVisible()) showSearchKeyboard();
 			}
 		});
 		edittext1.setOnClickListener(new View.OnClickListener() {
-			@Override public void onClick(View view) { showSearchKeyboard(); }
+			@Override public void onClick(View view) {
+				if (!isSearchScreenVisible()) openSearchScreen();
+				else showSearchKeyboard();
+			}
 		});
 		edittext1.setOnEditorActionListener((view, actionId, event) -> {
 			boolean enterKey = event != null
@@ -394,15 +400,19 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			@Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 			@Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
 			@Override public void afterTextChanged(Editable s) {
+				String text = s == null ? "" : s.toString();
 				if (clearSearchButton != null) {
-					clearSearchButton.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+					clearSearchButton.setVisibility(!text.isEmpty() ? View.VISIBLE : View.GONE);
+				}
+				if (isSearchScreenVisible()) {
+					refreshSearchSuggestions(text);
 				}
 			}
 		});
 		if (clearSearchButton != null) {
 			clearSearchButton.setOnClickListener(view -> {
 				edittext1.setText("");
-				if (edittext1.hasFocus()) {
+				if (edittext1.hasFocus() && isSearchScreenVisible()) {
 					showSearchKeyboard();
 				}
 			});
@@ -429,13 +439,30 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				openPrivacyToolsPanel();
 			});
 		}
-		
-		linear_b.setOnClickListener(new View.OnClickListener() {
-			@Override
-			public void onClick(View _view) {
-				openSearchScreen();
-			}
-		});
+
+		View.OnClickListener openSearchFromToolbar = view -> openSearchScreen();
+		linear_b.setOnClickListener(openSearchFromToolbar);
+		if (browserAddressPill != null) {
+			browserAddressPill.setOnClickListener(openSearchFromToolbar);
+		}
+		if (text_barra != null) {
+			text_barra.setOnClickListener(openSearchFromToolbar);
+		}
+		if (toolbarSiteInfoButton != null) {
+			toolbarSiteInfoButton.setOnClickListener(view -> {
+				if (hasPageForActions()) showSiteInfoBottomSheet();
+				else openSearchScreen();
+			});
+		}
+		if (toolbarReaderButton != null) {
+			toolbarReaderButton.setOnClickListener(view -> toggleToolbarReaderMode());
+		}
+		if (toolbarNewTabButton != null) {
+			toolbarNewTabButton.setOnClickListener(view -> createBrowserTab());
+		}
+		if (toolbarTabsButton != null) {
+			toolbarTabsButton.setOnClickListener(view -> showTabsBottomSheet());
+		}
 
 		if (button_menu != null) {
 			button_menu.setOnClickListener(new View.OnClickListener() {
@@ -509,12 +536,18 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		String input = edittext1 == null || edittext1.getText() == null
 			? "" : edittext1.getText().toString().trim();
 		if (input.isEmpty()) {
-			openSearchScreen();
+			if (!isSearchScreenVisible()) openSearchScreen();
 			return false;
 		}
 
 		String destination = resolveNavigationInput(input);
 		if (destination == null) return false;
+
+		if (browserLibraryStore != null && destination.equals(buildSearchUrl(input))) {
+			browserLibraryStore.addRecentSearch(input);
+		}
+
+		closeSearchScreen(false);
 
 		if (destination.regionMatches(true, 0, "http://", 0, 7)) {
 			showInsecureConnectionDialog(destination);
@@ -524,22 +557,39 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		}
         showScreen(2);
 		vazio.setVisibility(View.GONE);
-
-		edittext1.setText("");
-		edittext1.clearFocus();
-		android.view.inputmethod.InputMethodManager keyboard =
-			(android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-		if (keyboard != null) {
-			keyboard.hideSoftInputFromWindow(edittext1.getWindowToken(), 0);
-		}
 		Dados.edit().putString("vazio", "desativado").apply();
 		logDiagnostic("Pesquisa enviada pelo botão ou teclado");
 		return true;
 	}
 
+	private boolean isSearchScreenVisible() {
+		return searchScreenOverlay != null && searchScreenOverlay.getVisibility() == View.VISIBLE;
+	}
+
 	private void openSearchScreen() {
-        showScreen(1);
-		if (edittext1 == null) return;
+		openSearchScreen(null);
+	}
+
+	private void openSearchScreen(String prefillText) {
+		if (!isSearchScreenVisible()) {
+			searchReturnScreen = (tela2 != null && tela2.getVisibility() == View.VISIBLE) ? 2 : 1;
+		}
+		if (activePanel != null) {
+			activePanel.dismiss();
+		}
+		if (isInBrowserFullScreenOrPip()) {
+			exitBrowserFullScreen();
+		}
+		if (searchScreenOverlay == null || edittext1 == null) return;
+
+		searchScreenOverlay.setVisibility(View.VISIBLE);
+		searchScreenOverlay.bringToFront();
+		updateBrowserActivity();
+
+		String initial = prefillText == null ? "" : prefillText;
+		edittext1.setText(initial);
+		edittext1.setSelection(initial.length());
+		refreshSearchSuggestions(initial);
 
 		edittext1.setShowSoftInputOnFocus(true);
 		getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -547,11 +597,424 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		showSearchKeyboard();
 	}
 
+	private void closeSearchScreen(boolean restorePreviousScreen) {
+		if (searchScreenOverlay == null) return;
+		dismissHomeSearchKeyboard();
+		if (edittext1 != null && edittext1.getText() != null && edittext1.getText().length() > 0) {
+			edittext1.setText("");
+		}
+		searchScreenOverlay.setVisibility(View.GONE);
+		if (restorePreviousScreen) {
+			showScreen(searchReturnScreen == 2 ? 2 : 1);
+		} else {
+			updateBrowserActivity();
+		}
+	}
+
+	private void fillSearchInput(String text) {
+		if (edittext1 == null || text == null) return;
+		edittext1.setText(text);
+		edittext1.setSelection(text.length());
+		edittext1.requestFocus();
+		showSearchKeyboard();
+	}
+
+	private void navigateFromSearchSuggestion(String value, boolean isSearchQuery) {
+		if (value == null || value.trim().isEmpty()) return;
+		String trimmed = value.trim();
+		if (isSearchQuery && browserLibraryStore != null) {
+			browserLibraryStore.addRecentSearch(trimmed);
+		}
+		String destination = isSearchQuery ? buildSearchUrl(trimmed) : trimmed;
+		closeSearchScreen(false);
+		if (readerMode) exitReaderMode();
+		loadUrlWithPrivacyHeaders(destination);
+		showScreen(2);
+		vazio.setVisibility(View.GONE);
+		Dados.edit().putString("vazio", "desativado").apply();
+	}
+
+	private void refreshSearchSuggestions(String rawQuery) {
+		if (searchSuggestionsContainer == null || browserLibraryStore == null) return;
+		searchSuggestionsContainer.removeAllViews();
+
+		final int surfaceColor = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+		final int onSurfaceColor = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+		final int onSurfaceVariantColor = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+		final int outlineVariantColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline);
+		final int primaryColor = themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_primary);
+		final int rippleColor = themeColor(android.R.attr.colorControlHighlight, R.color.colorControlHighlight);
+
+		final String query = rawQuery == null ? "" : rawQuery.trim();
+
+		if (query.isEmpty()) {
+			String activeUrl = (searchReturnScreen == 2 && geckoEngine != null)
+				? geckoEngine.getCurrentUri() : null;
+			if (activeUrl != null && isSecureOrigin(activeUrl)
+				&& vazio.getVisibility() != View.VISIBLE
+				&& (pageErrorView == null || pageErrorView.getVisibility() != View.VISIBLE)) {
+				addCurrentPageSearchCard(activeUrl, surfaceColor, onSurfaceColor,
+					onSurfaceVariantColor, outlineVariantColor, rippleColor);
+			}
+
+			List<String> recentSearches = browserLibraryStore.getRecentSearches();
+			if (!recentSearches.isEmpty()) {
+				LinearLayout header = new LinearLayout(this);
+				header.setOrientation(LinearLayout.HORIZONTAL);
+				header.setGravity(Gravity.CENTER_VERTICAL);
+				header.setPadding(dp(16), dp(6), dp(8), dp(2));
+
+				TextView title = new TextView(this);
+				title.setText("Pesquisas recentes");
+				title.setTextSize(12);
+				title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+				title.setTextColor(onSurfaceVariantColor);
+				header.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+
+				MaterialButton clearAll = new MaterialButton(
+					this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+				clearAll.setStrokeWidth(0);
+				clearAll.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.TRANSPARENT));
+				clearAll.setAllCaps(false);
+				clearAll.setMinHeight(dp(48));
+				clearAll.setText("Limpar");
+				clearAll.setTextSize(12);
+				clearAll.setTextColor(primaryColor);
+				clearAll.setContentDescription("Limpar pesquisas recentes");
+				clearAll.setOnClickListener(v -> {
+					browserLibraryStore.clearRecentSearches();
+					refreshSearchSuggestions("");
+				});
+				header.addView(clearAll, new LinearLayout.LayoutParams(-2, -2));
+				searchSuggestionsContainer.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+				int limit = Math.min(8, recentSearches.size());
+				for (int i = 0; i < limit; i++) {
+					final String savedQuery = recentSearches.get(i);
+					addRecentSearchRow(savedQuery, onSurfaceColor, onSurfaceVariantColor, rippleColor);
+				}
+			}
+
+			List<BrowserLibraryStore.Entry> history = browserLibraryStore.getHistory();
+			if (!history.isEmpty()) {
+				TextView historyHeader = new TextView(this);
+				historyHeader.setText("Visitados recentemente");
+				historyHeader.setTextSize(12);
+				historyHeader.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+				historyHeader.setTextColor(onSurfaceVariantColor);
+				historyHeader.setPadding(dp(16), dp(12), dp(16), dp(4));
+				searchSuggestionsContainer.addView(historyHeader, new LinearLayout.LayoutParams(-1, -2));
+
+				int limit = Math.min(5, history.size());
+				for (int i = 0; i < limit; i++) {
+					addLibrarySuggestionRow(history.get(i), R.drawable.ms_language, true,
+						surfaceColor, onSurfaceColor, onSurfaceVariantColor, outlineVariantColor, rippleColor);
+				}
+			}
+
+			if (searchSuggestionsContainer.getChildCount() == 0) {
+				TextView emptyHint = new TextView(this);
+				emptyHint.setText("Digite um termo para pesquisar ou um endereço HTTPS");
+				emptyHint.setTextSize(13);
+				emptyHint.setTextColor(onSurfaceVariantColor);
+				emptyHint.setGravity(Gravity.CENTER);
+				emptyHint.setPadding(dp(24), dp(36), dp(24), dp(24));
+				searchSuggestionsContainer.addView(emptyHint, new LinearLayout.LayoutParams(-1, -2));
+			}
+			return;
+		}
+
+		String resolved = resolveNavigationInput(query);
+		boolean directNavigation = resolved != null && !resolved.equals(buildSearchUrl(query));
+
+		LinearLayout primaryRow = new LinearLayout(this);
+		primaryRow.setOrientation(LinearLayout.HORIZONTAL);
+		primaryRow.setGravity(Gravity.CENTER_VERTICAL);
+		primaryRow.setMinimumHeight(dp(52));
+		primaryRow.setPadding(dp(16), dp(8), dp(16), dp(8));
+		GradientDrawable primaryMask = new GradientDrawable();
+		primaryMask.setShape(GradientDrawable.RECTANGLE);
+		primaryMask.setCornerRadius(dp(12));
+		primaryMask.setColor(Color.WHITE);
+		primaryRow.setBackground(new RippleDrawable(
+			android.content.res.ColorStateList.valueOf(rippleColor), null, primaryMask));
+
+		ImageView primaryIcon = new ImageView(this);
+		primaryIcon.setImageResource(directNavigation ? R.drawable.ms_language : R.drawable.ic_snav_search);
+		primaryIcon.setImageTintList(android.content.res.ColorStateList.valueOf(primaryColor));
+		primaryIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+		primaryRow.addView(primaryIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+		TextView primaryLabel = new TextView(this);
+		primaryLabel.setText(directNavigation ? ("Abrir " + query) : ("Pesquisar \"" + query + "\""));
+		primaryLabel.setTextSize(15);
+		primaryLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+		primaryLabel.setTextColor(onSurfaceColor);
+		primaryLabel.setMaxLines(1);
+		primaryLabel.setEllipsize(TextUtils.TruncateAt.END);
+		LinearLayout.LayoutParams primaryLabelParams = new LinearLayout.LayoutParams(0, -2, 1f);
+		primaryLabelParams.setMarginStart(dp(14));
+		primaryRow.addView(primaryLabel, primaryLabelParams);
+
+		primaryRow.setOnClickListener(v -> submitSearch());
+		searchSuggestionsContainer.addView(primaryRow, new LinearLayout.LayoutParams(-1, -2));
+
+		String lower = query.toLowerCase(Locale.ROOT);
+		List<String> recentSearches = browserLibraryStore.getRecentSearches();
+		int matchedQueries = 0;
+		for (String savedQuery : recentSearches) {
+			if (savedQuery.equalsIgnoreCase(query)) continue;
+			if (savedQuery.toLowerCase(Locale.ROOT).contains(lower)) {
+				addRecentSearchRow(savedQuery, onSurfaceColor, onSurfaceVariantColor, rippleColor);
+				if (++matchedQueries >= 4) break;
+			}
+		}
+
+		HashSet<String> seenUrls = new HashSet<>();
+		int matchedSites = 0;
+		for (BrowserLibraryStore.Entry pinned : browserLibraryStore.getPinned()) {
+			if (matchesEntry(pinned, lower) && seenUrls.add(pinned.url)) {
+				addLibrarySuggestionRow(pinned, R.drawable.ms_keep, false,
+					surfaceColor, onSurfaceColor, onSurfaceVariantColor, outlineVariantColor, rippleColor);
+				if (++matchedSites >= 6) break;
+			}
+		}
+		if (matchedSites < 6) {
+			for (BrowserLibraryStore.Entry bookmark : browserLibraryStore.getBookmarks()) {
+				if (matchesEntry(bookmark, lower) && seenUrls.add(bookmark.url)) {
+					addLibrarySuggestionRow(bookmark, R.drawable.ms_bookmark, false,
+						surfaceColor, onSurfaceColor, onSurfaceVariantColor, outlineVariantColor, rippleColor);
+					if (++matchedSites >= 6) break;
+				}
+			}
+		}
+		if (matchedSites < 6) {
+			for (BrowserLibraryStore.Entry visit : browserLibraryStore.getHistory()) {
+				if (matchesEntry(visit, lower) && seenUrls.add(visit.url)) {
+					addLibrarySuggestionRow(visit, R.drawable.ms_language, true,
+						surfaceColor, onSurfaceColor, onSurfaceVariantColor, outlineVariantColor, rippleColor);
+					if (++matchedSites >= 6) break;
+				}
+			}
+		}
+	}
+
+	private boolean matchesEntry(BrowserLibraryStore.Entry entry, String lowerQuery) {
+		if (entry == null) return false;
+		String title = entry.title == null ? "" : entry.title.toLowerCase(Locale.ROOT);
+		String url = entry.url == null ? "" : entry.url.toLowerCase(Locale.ROOT);
+		return title.contains(lowerQuery) || url.contains(lowerQuery);
+	}
+
+	private void addCurrentPageSearchCard(final String activeUrl, int surfaceColor,
+			int onSurfaceColor, int onSurfaceVariantColor, int outlineVariantColor, int rippleColor) {
+		MaterialCardView card = new MaterialCardView(this);
+		card.setCardBackgroundColor(surfaceColor);
+		card.setRadius(dp(18));
+		card.setCardElevation(0f);
+		card.setStrokeWidth(dp(1));
+		card.setStrokeColor(outlineVariantColor);
+
+		LinearLayout row = new LinearLayout(this);
+		row.setOrientation(LinearLayout.HORIZONTAL);
+		row.setGravity(Gravity.CENTER_VERTICAL);
+		row.setPadding(dp(14), dp(8), dp(6), dp(8));
+
+		ImageView favicon = new ImageView(this);
+		favicon.setImageResource(R.drawable.ms_language);
+		favicon.setImageTintList(android.content.res.ColorStateList.valueOf(onSurfaceVariantColor));
+		favicon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+		favicon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+		bindFavicon(favicon, activeUrl);
+		row.addView(favicon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+		LinearLayout textCol = new LinearLayout(this);
+		textCol.setOrientation(LinearLayout.VERTICAL);
+		String displayTitle = (currentPageTitle != null && !currentPageTitle.trim().isEmpty())
+			? currentPageTitle : domainForAddressBar(activeUrl);
+
+		TextView titleView = new TextView(this);
+		titleView.setText(displayTitle);
+		titleView.setTextSize(14);
+		titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+		titleView.setTextColor(onSurfaceColor);
+		titleView.setMaxLines(1);
+		titleView.setEllipsize(TextUtils.TruncateAt.END);
+		textCol.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+
+		TextView urlView = new TextView(this);
+		urlView.setText(activeUrl);
+		urlView.setTextSize(12);
+		urlView.setTextColor(onSurfaceVariantColor);
+		urlView.setMaxLines(1);
+		urlView.setEllipsize(TextUtils.TruncateAt.END);
+		textCol.addView(urlView, new LinearLayout.LayoutParams(-1, -2));
+
+		LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(0, -2, 1f);
+		colParams.setMarginStart(dp(12));
+		colParams.setMarginEnd(dp(4));
+		row.addView(textCol, colParams);
+
+		ImageButton editBtn = createTabsIconButton(
+			R.drawable.ms_edit_square, "Editar endereço atual", onSurfaceVariantColor, rippleColor);
+		editBtn.setPadding(dp(12), dp(12), dp(12), dp(12));
+		editBtn.setOnClickListener(v -> fillSearchInput(activeUrl));
+		row.addView(editBtn, new LinearLayout.LayoutParams(dp(44), dp(48)));
+
+		ImageButton copyBtn = createTabsIconButton(
+			R.drawable.ms_content_copy, "Copiar endereço atual", onSurfaceVariantColor, rippleColor);
+		copyBtn.setPadding(dp(12), dp(12), dp(12), dp(12));
+		copyBtn.setOnClickListener(v -> copyContextAddress(activeUrl));
+		row.addView(copyBtn, new LinearLayout.LayoutParams(dp(44), dp(48)));
+
+		ImageButton shareBtn = createTabsIconButton(
+			R.drawable.ms_share, "Compartilhar endereço atual", onSurfaceVariantColor, rippleColor);
+		shareBtn.setPadding(dp(12), dp(12), dp(12), dp(12));
+		shareBtn.setOnClickListener(v -> shareContextAddress(activeUrl));
+		row.addView(shareBtn, new LinearLayout.LayoutParams(dp(44), dp(48)));
+
+		card.addView(row, new FrameLayout.LayoutParams(-1, -2));
+		LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
+		cardParams.setMargins(dp(12), dp(4), dp(12), dp(8));
+		searchSuggestionsContainer.addView(card, cardParams);
+	}
+
+	private void addRecentSearchRow(final String savedQuery, int onSurfaceColor,
+			int onSurfaceVariantColor, int rippleColor) {
+		LinearLayout row = new LinearLayout(this);
+		row.setOrientation(LinearLayout.HORIZONTAL);
+		row.setGravity(Gravity.CENTER_VERTICAL);
+		row.setMinimumHeight(dp(52));
+		row.setPadding(dp(16), dp(2), dp(6), dp(2));
+
+		GradientDrawable mask = new GradientDrawable();
+		mask.setShape(GradientDrawable.RECTANGLE);
+		mask.setCornerRadius(dp(12));
+		mask.setColor(Color.WHITE);
+		row.setBackground(new RippleDrawable(
+			android.content.res.ColorStateList.valueOf(rippleColor), null, mask));
+
+		ImageView icon = new ImageView(this);
+		icon.setImageResource(R.drawable.ms_history);
+		icon.setImageTintList(android.content.res.ColorStateList.valueOf(onSurfaceVariantColor));
+		icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+		row.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+		TextView label = new TextView(this);
+		label.setText(savedQuery);
+		label.setTextSize(15);
+		label.setTextColor(onSurfaceColor);
+		label.setMaxLines(1);
+		label.setEllipsize(TextUtils.TruncateAt.END);
+		LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1f);
+		labelParams.setMarginStart(dp(14));
+		labelParams.setMarginEnd(dp(4));
+		row.addView(label, labelParams);
+
+		ImageButton fillBtn = createTabsIconButton(
+			R.drawable.ms_north_west, "Preencher pesquisa: " + savedQuery, onSurfaceVariantColor, rippleColor);
+		fillBtn.setPadding(dp(14), dp(14), dp(14), dp(14));
+		fillBtn.setOnClickListener(v -> fillSearchInput(savedQuery));
+		row.addView(fillBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+		row.setContentDescription("Pesquisar novamente: " + savedQuery);
+		row.setOnClickListener(v -> navigateFromSearchSuggestion(savedQuery, true));
+		row.setOnLongClickListener(v -> {
+			if (browserLibraryStore.removeRecentSearch(savedQuery)) {
+				String currentText = edittext1 == null || edittext1.getText() == null
+					? "" : edittext1.getText().toString();
+				refreshSearchSuggestions(currentText);
+				showFeedback("Pesquisa removida", "Desfazer", () -> {
+					browserLibraryStore.addRecentSearch(savedQuery);
+					if (isSearchScreenVisible()) {
+						String activeText = edittext1 == null || edittext1.getText() == null
+							? "" : edittext1.getText().toString();
+						refreshSearchSuggestions(activeText);
+					}
+				});
+			}
+			return true;
+		});
+		searchSuggestionsContainer.addView(row, new LinearLayout.LayoutParams(-1, -2));
+	}
+
+	private void addLibrarySuggestionRow(final BrowserLibraryStore.Entry entry, int fallbackIconRes,
+			boolean loadFavicon, int surfaceColor, int onSurfaceColor, int onSurfaceVariantColor,
+			int outlineVariantColor, int rippleColor) {
+		LinearLayout row = new LinearLayout(this);
+		row.setOrientation(LinearLayout.HORIZONTAL);
+		row.setGravity(Gravity.CENTER_VERTICAL);
+		row.setMinimumHeight(dp(56));
+		row.setPadding(dp(14), dp(4), dp(6), dp(4));
+
+		GradientDrawable mask = new GradientDrawable();
+		mask.setShape(GradientDrawable.RECTANGLE);
+		mask.setCornerRadius(dp(12));
+		mask.setColor(Color.WHITE);
+		row.setBackground(new RippleDrawable(
+			android.content.res.ColorStateList.valueOf(rippleColor), null, mask));
+
+		FrameLayout iconBox = new FrameLayout(this);
+		GradientDrawable boxBg = new GradientDrawable();
+		boxBg.setShape(GradientDrawable.RECTANGLE);
+		boxBg.setCornerRadius(dp(10));
+		boxBg.setColor(com.google.android.material.color.MaterialColors.layer(surfaceColor, onSurfaceColor, 0.05f));
+		boxBg.setStroke(dp(1), androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 140));
+		iconBox.setBackground(boxBg);
+
+		ImageView icon = new ImageView(this);
+		icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+		icon.setImageResource(fallbackIconRes);
+		icon.setImageTintList(android.content.res.ColorStateList.valueOf(onSurfaceVariantColor));
+		icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+		if (loadFavicon) bindFavicon(icon, entry.url);
+		iconBox.addView(icon, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+		row.addView(iconBox, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+		String displayTitle = entry.title == null || entry.title.trim().isEmpty()
+			? domainForAddressBar(entry.url) : entry.title;
+
+		LinearLayout textCol = new LinearLayout(this);
+		textCol.setOrientation(LinearLayout.VERTICAL);
+
+		TextView titleView = new TextView(this);
+		titleView.setText(displayTitle);
+		titleView.setTextSize(14);
+		titleView.setTextColor(onSurfaceColor);
+		titleView.setMaxLines(1);
+		titleView.setEllipsize(TextUtils.TruncateAt.END);
+		textCol.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+
+		TextView urlView = new TextView(this);
+		urlView.setText(entry.url);
+		urlView.setTextSize(12);
+		urlView.setTextColor(onSurfaceVariantColor);
+		urlView.setMaxLines(1);
+		urlView.setEllipsize(TextUtils.TruncateAt.END);
+		textCol.addView(urlView, new LinearLayout.LayoutParams(-1, -2));
+
+		LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(0, -2, 1f);
+		colParams.setMarginStart(dp(12));
+		colParams.setMarginEnd(dp(4));
+		row.addView(textCol, colParams);
+
+		ImageButton fillBtn = createTabsIconButton(
+			R.drawable.ms_north_west, "Preencher endereço: " + displayTitle, onSurfaceVariantColor, rippleColor);
+		fillBtn.setPadding(dp(14), dp(14), dp(14), dp(14));
+		fillBtn.setOnClickListener(v -> fillSearchInput(entry.url));
+		row.addView(fillBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+		row.setContentDescription("Abrir " + displayTitle);
+		row.setOnClickListener(v -> navigateFromSearchSuggestion(entry.url, false));
+		searchSuggestionsContainer.addView(row, new LinearLayout.LayoutParams(-1, -2));
+	}
+
 	private void showSearchKeyboard() {
 		if (edittext1 == null) return;
 		edittext1.post(new Runnable() {
 			@Override public void run() {
-				if (isFinishing() || isDestroyed() || !edittext1.isShown() || !edittext1.hasFocus()) return;
+				if (isFinishing() || isDestroyed() || !isSearchScreenVisible()
+					|| !edittext1.isShown() || !edittext1.hasFocus()) return;
 				android.view.inputmethod.InputMethodManager keyboard =
 					(android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
 				if (keyboard != null) keyboard.showSoftInput(edittext1,
@@ -925,7 +1388,6 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
 		activeMenuSheet = null;
 		if (activePanel != null) activePanel.dismiss();
-		wallpaperCallback = null;
 		readerRequestId++;
 		readerModePending = false;
 		if (pendingGeckoDownload != null) {
@@ -1396,6 +1858,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private void showReaderExtractionErrorOnUi(String message) {
 		readerModePending = false;
 		readerOriginalUri = null;
+		updateTopBar();
 		Toast.makeText(this, message, Toast.LENGTH_LONG).show();
 	}
 
@@ -1468,6 +1931,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		geckoView.setVisibility(View.GONE);
 		readerModePending = false;
 		readerMode = true;
+		updateTopBar();
 	}
 
 	private void exitReaderMode() {
@@ -1480,6 +1944,25 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		readerModePending = false;
 		readerOriginalUri = null;
 		readerRequestId++;
+		updateTopBar();
+	}
+
+	private void toggleToolbarReaderMode() {
+		if (readerMode) {
+			exitReaderMode();
+			return;
+		}
+		final String current = geckoEngine == null ? null : geckoEngine.getCurrentUri();
+		if (current == null || !isSecureOrigin(current)) {
+			Toast.makeText(this, "Abra uma página HTTPS para usar o modo de leitura", Toast.LENGTH_SHORT).show();
+			return;
+		}
+		if (!readerModePending) {
+			readerOriginalUri = current;
+			readerModePending = true;
+			updateTopBar();
+			activateReaderMode(current);
+		}
 	}
 
 	private int siteInfoDp(float value) {
@@ -1566,6 +2049,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void showScreen(int screen) {
+        if (isSearchScreenVisible()) {
+            dismissHomeSearchKeyboard();
+            searchScreenOverlay.setVisibility(View.GONE);
+        }
         if (screen != 2 && geckoPrompts != null) geckoPrompts.cancelPending();
         if (screen != 2 && isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         tela1.setVisibility(screen == 1 ? View.VISIBLE : View.GONE);
@@ -1574,11 +2061,6 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         browserToolbar.reset(screen == 2 && !isInBrowserFullScreenOrPip(), geckoScrollY);
         updateBrowserActivity();
         updateTopBar();
-        if (screen != 1 && edittext1 != null) {
-            edittext1.clearFocus();
-            android.view.inputmethod.InputMethodManager keyboard = (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (keyboard != null) keyboard.hideSoftInputFromWindow(edittext1.getWindowToken(), 0);
-        }
         if (screen == 1) refreshHomeShortcuts();
     }
 
@@ -1596,7 +2078,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (geckoEngine != null) {
             boolean keepActiveInPip = activityStarted && isInPictureInPictureMode();
             geckoEngine.setActive((activityResumed || keepActiveInPip)
-                && tela2.getVisibility() == View.VISIBLE && activePanel == null);
+                && tela2.getVisibility() == View.VISIBLE
+                && activePanel == null
+                && !isSearchScreenVisible());
         }
     }
 
@@ -1605,6 +2089,94 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         boolean browser = tela2.getVisibility() == View.VISIBLE;
         linear_b.setClickable(browser);
         text_barra.setVisibility(browser ? View.VISIBLE : View.GONE);
+
+        int primaryColor = themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_primary);
+        int onSurfaceVariantColor = themeColor(
+            com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        boolean pageReady = hasPageForActions();
+
+        if (toolbarSiteInfoButton != null) {
+            toolbarSiteInfoButton.setImageTintList(android.content.res.ColorStateList.valueOf(
+                pageReady ? primaryColor : onSurfaceVariantColor));
+            toolbarSiteInfoButton.setContentDescription(pageReady
+                ? "Informações e segurança do site"
+                : "Pesquisar ou inserir endereço");
+        }
+        if (toolbarReaderButton != null) {
+            boolean showReader = browser && (pageReady || readerMode || readerModePending);
+            toolbarReaderButton.setVisibility(showReader ? View.VISIBLE : View.GONE);
+            boolean activeReader = readerMode || readerModePending;
+            toolbarReaderButton.setImageTintList(android.content.res.ColorStateList.valueOf(
+                activeReader ? primaryColor : onSurfaceVariantColor));
+            toolbarReaderButton.setContentDescription(readerMode
+                ? "Sair do modo de leitura"
+                : "Modo de leitura");
+        }
+    }
+
+    private void updateAddressBarDisplay(String uri) {
+        if (text_barra == null) return;
+        int onSurfaceColor = themeColor(
+            com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+        int onSurfaceVariantColor = themeColor(
+            com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        text_barra.setText(formatAddressForToolbar(uri, onSurfaceColor, onSurfaceVariantColor));
+    }
+
+    static CharSequence formatAddressForToolbar(String uri, int hostColor, int pathColor) {
+        String placeholder = "Pesquisar ou inserir endereço";
+        if (uri == null || uri.trim().isEmpty() || "about:blank".equalsIgnoreCase(uri.trim())) {
+            SpannableString hint = new SpannableString(placeholder);
+            hint.setSpan(new ForegroundColorSpan(pathColor), 0, hint.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            return hint;
+        }
+        String candidate = uri.trim();
+        if (candidate.regionMatches(true, 0, "about:reader?", 0, 13)) {
+            int queryStart = candidate.indexOf('?');
+            if (queryStart >= 0) {
+                for (String parameter : candidate.substring(queryStart + 1).split("&")) {
+                    int separator = parameter.indexOf('=');
+                    if (separator > 0 && "url".equals(Uri.decode(parameter.substring(0, separator)))) {
+                        candidate = Uri.decode(parameter.substring(separator + 1).replace("+", "%20"));
+                        break;
+                    }
+                }
+            }
+        }
+        try {
+            Uri parsed = Uri.parse(candidate);
+            String host = parsed.getHost();
+            if (host == null || host.trim().isEmpty()) {
+                SpannableString hint = new SpannableString(placeholder);
+                hint.setSpan(new ForegroundColorSpan(pathColor), 0, hint.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                return hint;
+            }
+            String displayHost = host;
+            if (displayHost.length() > 4
+                && displayHost.regionMatches(true, 0, "www.", 0, 4)
+                && displayHost.indexOf('.', 4) > 4) {
+                displayHost = displayHost.substring(4);
+            }
+            String path = parsed.getPath();
+            boolean hasPath = path != null && !path.isEmpty() && !"/".equals(path);
+            SpannableStringBuilder formatted = new SpannableStringBuilder();
+            formatted.append(displayHost);
+            formatted.setSpan(new ForegroundColorSpan(hostColor),
+                0, displayHost.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            formatted.setSpan(new StyleSpan(Typeface.BOLD),
+                0, displayHost.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (hasPath) {
+                int start = formatted.length();
+                formatted.append(path);
+                formatted.setSpan(new ForegroundColorSpan(pathColor),
+                    start, formatted.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            return formatted;
+        } catch (RuntimeException ignored) {
+            SpannableString hint = new SpannableString(placeholder);
+            hint.setSpan(new ForegroundColorSpan(pathColor), 0, hint.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            return hint;
+        }
     }
 
     private void returnFromTools() {
@@ -2315,49 +2887,53 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void updateTabCounter() {
         int count = Math.max(1, browserTabs.size());
+        String countText = String.valueOf(count);
+        String description = count == 1
+            ? "Abrir abas, 1 aba aberta"
+            : "Abrir abas, " + count + " abas abertas";
         if (tabCounterButton != null) {
-            tabCounterButton.setText(String.valueOf(count));
-            applyHomeTabBadgeStyle();
+            tabCounterButton.setText(countText);
+            applyTabBadgeStyle(tabCounterButton);
+        }
+        if (toolbarTabCounterButton != null) {
+            toolbarTabCounterButton.setText(countText);
+            applyTabBadgeStyle(toolbarTabCounterButton);
         }
         if (homeTabsButton != null) {
-            homeTabsButton.setContentDescription(count == 1
-                ? "Abrir abas, 1 aba aberta"
-                : "Abrir abas, " + count + " abas abertas");
+            homeTabsButton.setContentDescription(description);
+        }
+        if (toolbarTabsButton != null) {
+            toolbarTabsButton.setContentDescription(description);
         }
     }
 
-    private void applyHomeTabBadgeStyle() {
-        if (tabCounterButton == null) return;
-        int strokeColor = homeWallpaperPhotoActive
-            ? Color.WHITE
-            : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
-        int textColor = homeWallpaperPhotoActive
-            ? Color.WHITE
-            : themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+    private void applyTabBadgeStyle(TextView badgeView) {
+        if (badgeView == null) return;
+        int strokeColor = themeColor(
+            com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
         GradientDrawable badge = new GradientDrawable();
         badge.setShape(GradientDrawable.RECTANGLE);
         badge.setCornerRadius(dp(6));
         badge.setColor(Color.TRANSPARENT);
-        int strokePx = Math.max(2, Math.round(1.75f * getResources().getDisplayMetrics().density));
+        int strokePx = Math.max(2, Math.round(1.6f * getResources().getDisplayMetrics().density));
         badge.setStroke(strokePx, strokeColor);
-        tabCounterButton.setBackground(badge);
-        tabCounterButton.setTextColor(textColor);
+        badgeView.setBackground(badge);
+        badgeView.setTextColor(strokeColor);
     }
 
-    private void updateHomeBackdropContrast(boolean overPhotoWallpaper) {
-        homeWallpaperPhotoActive = overPhotoWallpaper;
-        if (text_icon != null) {
-            text_icon.setTextColor(overPhotoWallpaper
-                ? Color.WHITE
-                : themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+    private void cleanupLegacyWallpaperStorage() {
+        if (Dados != null && Dados.contains("wallpaper_enabled")) {
+            Dados.edit().remove("wallpaper_enabled").apply();
         }
-        if (homeMenuButton != null) {
-            int menuTint = overPhotoWallpaper
-                ? Color.WHITE
-                : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
-            homeMenuButton.setImageTintList(android.content.res.ColorStateList.valueOf(menuTint));
+        getSharedPreferences("unsplash_wallpaper", MODE_PRIVATE).edit().clear().apply();
+        File legacyDir = new File(getFilesDir(), "unsplash_wallpapers");
+        if (legacyDir.exists()) {
+            File[] files = legacyDir.listFiles();
+            if (files != null) {
+                for (File f : files) f.delete();
+            }
+            legacyDir.delete();
         }
-        applyHomeTabBadgeStyle();
     }
 
     private void updateHomePrivacyPill() {
@@ -2473,7 +3049,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (target.state != null) geckoEngine.restoreState(target.state, target.url);
         else if (target.url != null && target.url.startsWith("https://")) loadUrlWithPrivacyHeaders(target.url);
         else geckoEngine.loadUri("about:blank", false);
-        currentPageTitle = target.title; text_barra.setText(domainForAddressBar(target.url));
+        currentPageTitle = target.title;
+        updateAddressBarDisplay(target.url);
         vazio.setVisibility(target.url == null || target.url.isEmpty() || "about:blank".equals(target.url) ? View.VISIBLE : View.GONE);
         updateTabCounter(); persistBrowserTabs();
         showScreen(target.url == null || "about:blank".equals(target.url) ? 1 : 2);
@@ -2502,7 +3079,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             only.thumbnail = null;
             currentPageTitle = null;
             activeBrowserTab = 0;
-            text_barra.setText("Snav Browser");
+            updateAddressBarDisplay(null);
             vazio.setVisibility(View.VISIBLE);
             if (geckoEngine != null) geckoEngine.loadUri("about:blank", false);
             showScreen(1);
@@ -2521,7 +3098,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 else if (selected.url != null && selected.url.startsWith("https://")) loadUrlWithPrivacyHeaders(selected.url);
                 else geckoEngine.loadUri("about:blank", false);
                 currentPageTitle = selected.title;
-                text_barra.setText(domainForAddressBar(selected.url));
+                updateAddressBarDisplay(selected.url);
                 boolean isBlank = selected.url == null || selected.url.isEmpty() || "about:blank".equals(selected.url);
                 vazio.setVisibility(isBlank ? View.VISIBLE : View.GONE);
                 showScreen(isBlank ? 1 : 2);
@@ -2547,7 +3124,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         browserTabs.add(new BrowserTab("Nova aba", null, null));
         currentPageTitle = null;
         activeBrowserTab = 0;
-        text_barra.setText("Snav Browser");
+        updateAddressBarDisplay(null);
         vazio.setVisibility(View.VISIBLE);
         if (geckoEngine != null) geckoEngine.loadUri("about:blank", false);
         updateTabCounter();
@@ -3130,6 +3707,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             int homeWidth = Math.max(1, Math.min(dp(600), right - left - dp(32)));
             if (homeTopBar != null) resizeCentered(homeTopBar, homeWidth);
             resizeCentered((View) homeShortcuts.getParent(), homeWidth);
+            int searchWidth = Math.max(1, Math.min(dp(640), right - left));
+            if (searchTopBar != null) resizeCentered(searchTopBar, searchWidth);
+            if (searchSuggestionsContainer != null) resizeCentered(searchSuggestionsContainer, searchWidth);
             View tools = findViewById(R.id.linear33);
             android.view.ViewGroup.LayoutParams params = tools.getLayoutParams();
             int toolsWidth = Math.min(dp(720), right - left);
@@ -5333,74 +5913,6 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			closeResponseBody(response);
 		}
 	}
-	private void setupUnsplashWallpaper() {
-		if (checkbox_wallpaper == null) return;
-		if (!checkbox_wallpaper.isChecked()) {
-			tela1.setBackgroundColor(themeColor(android.R.attr.colorBackground, R.color.snav_background));
-			updateHomeBackdropContrast(false);
-			return;
-		}
-		updateHomeBackdropContrast(false);
-		if (wallpaperManager == null) wallpaperManager = new UnsplashWallpaperManager(this);
-		wallpaperCallback = new UnsplashWallpaperManager.Callback() {
-			@Override
-			public void onWallpaperReady(Bitmap bitmap, UnsplashWallpaperManager.Photo photo) {
-                TextView credit = findViewById(R.id.wallpaper_credit);
-				if (isFinishing() || isDestroyed() || checkbox_wallpaper == null || !checkbox_wallpaper.isChecked()
-                    || credit == null || tela1 == null || !tela1.isAttachedToWindow()) {
-					if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
-					return;
-				}
-				tela1.setBackground(new UnsplashWallpaperDrawable(bitmap));
-				updateHomeBackdropContrast(true);
-                credit.setText("Foto: " + photo.author + " / Unsplash");
-                credit.setContentDescription("Abrir foto de " + photo.author + " no Unsplash");
-                credit.setOnClickListener(view -> {
-                    loadUrlWithPrivacyHeaders(photo.pageUrl);
-                    showScreen(2);
-                    vazio.setVisibility(View.GONE);
-                });
-                credit.setVisibility(View.VISIBLE);
-			}
-		};
-		wallpaperManager.load(true, wallpaperCallback);
-	}
-
-	private static final class UnsplashWallpaperDrawable extends android.graphics.drawable.Drawable {
-		private final Bitmap bitmap;
-		private final Paint imagePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-		private final Paint shadePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-		UnsplashWallpaperDrawable(Bitmap image) {
-			bitmap = image;
-			shadePaint.setColor(0x66000000);
-		}
-		@Override public void draw(Canvas canvas) {
-			if (bitmap == null || bitmap.isRecycled()) return;
-			android.graphics.Rect bounds = getBounds();
-			if (bounds.isEmpty()) return;
-			float scale = Math.max((float) bounds.width() / bitmap.getWidth(),
-				(float) bounds.height() / bitmap.getHeight());
-			float width = bitmap.getWidth() * scale;
-			float height = bitmap.getHeight() * scale;
-			float left = bounds.left + (bounds.width() - width) / 2f;
-			float top = bounds.top + (bounds.height() - height) / 2f;
-			int saveCount = canvas.save();
-			canvas.clipRect(bounds);
-			canvas.drawBitmap(bitmap, null, new android.graphics.RectF(left, top, left + width, top + height), imagePaint);
-			canvas.drawRect(bounds, shadePaint);
-			canvas.restoreToCount(saveCount);
-		}
-		@Override public void setAlpha(int alpha) {
-			imagePaint.setAlpha(alpha);
-			shadePaint.setAlpha(Math.round(alpha * (102f / 255f)));
-			invalidateSelf();
-		}
-		@Override public void setColorFilter(android.graphics.ColorFilter filter) {
-			imagePaint.setColorFilter(filter);
-			invalidateSelf();
-		}
-		@Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-	}
 
     private void setupPullToRefresh() {
         if (!(geckoView instanceof RefreshAwareGeckoView) || browserContentContainer == null) return;
@@ -5433,6 +5945,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	
 	@Override
 	public void onBackPressed() {
+        if (isSearchScreenVisible()) {
+            closeSearchScreen(true);
+            return;
+        }
         if (activePanel != null) {
             if (activePanel.handleBack()) return;
             activePanel.dismiss();
@@ -5497,19 +6013,21 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	
 	
 	public void _open_sans() {
+		Typeface openRegular = Typeface.createFromAsset(getAssets(), "fonts/open_regular.ttf");
 		//fonte
-		text_barra.setTypeface(Typeface.createFromAsset(getAssets(),"fonts/open_regular.ttf"), 0);
-		edittext1.setTypeface(Typeface.createFromAsset(getAssets(),"fonts/open_regular.ttf"), 0);
+		text_barra.setTypeface(openRegular, 0);
+		edittext1.setTypeface(openRegular, 0);
+		TextView homeSearchHint = findViewById(R.id.text_home_search_hint);
+		if (homeSearchHint != null) homeSearchHint.setTypeface(openRegular, 0);
 		text_icon.setTypeface(Typeface.createFromAsset(getAssets(),"fonts/open_sans_bold.ttf"), 0);
 		//text
-		text1.setTypeface(Typeface.createFromAsset(getAssets(),"fonts/open_regular.ttf"), 0);
-		text2.setTypeface(Typeface.createFromAsset(getAssets(),"fonts/open_regular.ttf"), 0);
-		text5.setTypeface(Typeface.createFromAsset(getAssets(),"fonts/open_regular.ttf"), 0);
-
+		text1.setTypeface(openRegular, 0);
+		text2.setTypeface(openRegular, 0);
+		text5.setTypeface(openRegular, 0);
 
 		//checkbox
-		checkbox_javascript2.setTypeface(Typeface.createFromAsset(getAssets(),"fonts/open_regular.ttf"), 0);
-		checkbox_brilho.setTypeface(Typeface.createFromAsset(getAssets(),"fonts/open_regular.ttf"), 0);
+		checkbox_javascript2.setTypeface(openRegular, 0);
+		checkbox_brilho.setTypeface(openRegular, 0);
 	}
 	
 	
@@ -5586,7 +6104,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                             exitReaderMode();
                         }
                     }
-                    text_barra.setText(domainForAddressBar(uri));
+                    updateAddressBarDisplay(uri);
                     updateTopBar();
                     if (!browserTabs.isEmpty()) { browserTabs.get(activeBrowserTab).url = uri; persistBrowserTabs(); }
                     if (browserLibraryStore != null && uri != null && uri.startsWith("https://")) {

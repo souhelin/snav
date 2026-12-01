@@ -16,9 +16,12 @@ public final class BrowserLibraryStore {
     private static final String BOOKMARKS = "bookmarks";
     private static final String HISTORY = "history";
     private static final String PINNED = "pinned";
+    private static final String RECENT_SEARCHES = "recent_searches";
     private static final int MAX_PINNED = 4;
     private static final int MAX_HISTORY = 1000;
     private static final int MAX_BOOKMARKS = 1000;
+    private static final int MAX_RECENT_SEARCHES = 20;
+    private static final int MAX_QUERY_LENGTH = 256;
     private static final int MAX_URL_LENGTH = 8192;
     private static final int MAX_TITLE_LENGTH = 512;
     private final SharedPreferences prefs;
@@ -139,7 +142,59 @@ public final class BrowserLibraryStore {
         return removed;
     }
 
-    public synchronized void clearHistory() { write(HISTORY, new JSONArray()); }
+    public synchronized void clearHistory() {
+        write(HISTORY, new JSONArray());
+        write(RECENT_SEARCHES, new JSONArray());
+    }
+
+    public synchronized void addRecentSearch(String query) {
+        String safeQuery = clean(query);
+        if (safeQuery.isEmpty()) return;
+        if (safeQuery.length() > MAX_QUERY_LENGTH) {
+            safeQuery = safeQuery.substring(0, MAX_QUERY_LENGTH).trim();
+        }
+        if (safeQuery.isEmpty()) return;
+        JSONArray source = read(RECENT_SEARCHES);
+        JSONArray result = new JSONArray();
+        result.put(safeQuery);
+        for (int i = 0; i < source.length() && result.length() < MAX_RECENT_SEARCHES; i++) {
+            String previous = clean(source.optString(i, ""));
+            if (!previous.isEmpty() && !safeQuery.equalsIgnoreCase(previous)) {
+                result.put(previous);
+            }
+        }
+        write(RECENT_SEARCHES, result);
+    }
+
+    public synchronized List<String> getRecentSearches() {
+        JSONArray source = read(RECENT_SEARCHES);
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i < source.length(); i++) {
+            String value = clean(source.optString(i, ""));
+            if (!value.isEmpty()) result.add(value);
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    public synchronized boolean removeRecentSearch(String query) {
+        String target = clean(query);
+        if (target.isEmpty()) return false;
+        JSONArray source = read(RECENT_SEARCHES);
+        JSONArray result = new JSONArray();
+        boolean removed = false;
+        for (int i = 0; i < source.length(); i++) {
+            String value = clean(source.optString(i, ""));
+            if (value.isEmpty()) continue;
+            if (target.equalsIgnoreCase(value)) removed = true;
+            else result.put(value);
+        }
+        if (removed) write(RECENT_SEARCHES, result);
+        return removed;
+    }
+
+    public synchronized void clearRecentSearches() {
+        write(RECENT_SEARCHES, new JSONArray());
+    }
 
     public synchronized List<Entry> getPinned() { return entries(PINNED, "createdAt"); }
 

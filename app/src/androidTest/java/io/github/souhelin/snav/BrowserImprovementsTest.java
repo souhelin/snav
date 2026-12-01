@@ -19,18 +19,13 @@ public class BrowserImprovementsTest {
         assertFalse(ExtensionManager.isOwnOptionsPage(base, null));
     }
 
-    @Test public void wallpapersHaveDistinctImagesAndAttribution() {
-        Set<String> images = new HashSet<>();
-        Set<String> pages = new HashSet<>();
-        for (UnsplashWallpaperManager.Photo photo : UnsplashWallpaperManager.PHOTOS) {
-            assertTrue(images.add(photo.imageId));
-            assertTrue(pages.add(photo.pageUrl));
-            assertFalse(photo.author.trim().isEmpty());
-            Uri page = Uri.parse(photo.pageUrl);
-            assertEquals("https", page.getScheme());
-            assertEquals("unsplash.com", page.getHost());
+    @Test public void unsplashWallpaperCodeAndControlsAreCompletelyRemoved() {
+        try {
+            Class.forName("io.github.souhelin.snav.UnsplashWallpaperManager");
+            fail("UnsplashWallpaperManager deve ser removido completamente");
+        } catch (ClassNotFoundException expected) {
+            // Esperado: suporte a papel de parede do Unsplash removido por completo.
         }
-        assertTrue(images.size() > 8);
     }
     @Test public void unsupportedContentPermissionsAreNotGrantedByPolicy() {
         assertEquals("localização", MainActivity.requestableContentPermissionLabel(org.mozilla.geckoview.GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION));
@@ -48,24 +43,19 @@ public class BrowserImprovementsTest {
         assertFalse(receiver.exported);
     }
 
-    @Test public void disablingWallpaperHidesCredit() {
+    @Test public void appearanceAndPrivacyDestinationsHaveNoUnsplashControls() {
         android.content.Context context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext();
         android.content.SharedPreferences prefs = context.getSharedPreferences("Dados", android.content.Context.MODE_PRIVATE);
-        boolean existed = prefs.contains("wallpaper_enabled"), old = prefs.getBoolean("wallpaper_enabled", true);
         prefs.edit().putBoolean("wallpaper_enabled", true).commit();
         try (androidx.test.core.app.ActivityScenario<MainActivity> scenario = androidx.test.core.app.ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
-                android.view.View credit = activity.findViewById(R.id.wallpaper_credit);
-                credit.setVisibility(android.view.View.VISIBLE);
-                com.google.android.material.materialswitch.MaterialSwitch toggle = activity.findViewById(R.id.checkbox_wallpaper);
-                toggle.setChecked(false);
-                assertEquals(android.view.View.GONE, credit.getVisibility());
+                assertEquals(0, activity.getResources().getIdentifier("wallpaper_credit", "id", activity.getPackageName()));
+                assertEquals(0, activity.getResources().getIdentifier("checkbox_wallpaper", "id", activity.getPackageName()));
+                assertEquals(0, activity.getResources().getIdentifier("linear_wallpaper", "id", activity.getPackageName()));
+                assertFalse(prefs.contains("wallpaper_enabled"));
                 assertNotNull(activity.findViewById(R.id.tools_appearance));
                 assertNotNull(activity.findViewById(R.id.tools_privacy));
             });
-        } finally {
-            if (existed) prefs.edit().putBoolean("wallpaper_enabled", old).commit();
-            else prefs.edit().remove("wallpaper_enabled").commit();
         }
     }
     @Test public void webNotificationIsPostedAndClosed() {

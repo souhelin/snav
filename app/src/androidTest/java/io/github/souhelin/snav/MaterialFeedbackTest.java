@@ -59,6 +59,9 @@ public class MaterialFeedbackTest {
                         if (!dynamic || !DynamicColors.isDynamicColorAvailable()) {
                             assertEquals(activity.getColor(R.color.snav_surface), surface);
                         }
+                        assertNotNull(activity.findViewById(R.id.browser_address_pill));
+                        assertNotNull(activity.findViewById(R.id.tela_pesquisa));
+                        assertNotNull(activity.findViewById(R.id.search_input_pill));
                     });
                 }
             }

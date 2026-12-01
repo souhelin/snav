@@ -578,9 +578,14 @@ public class BrowserChromeRegressionTest {
                     com.google.android.material.button.MaterialButton privacyPill =
                         activity.findViewById(R.id.button_home_privacy);
 
+                    View telaPesquisa = activity.findViewById(R.id.tela_pesquisa);
+                    TextView homeSearchHint = activity.findViewById(R.id.text_home_search_hint);
+
                     assertEquals(View.VISIBLE, tela1.getVisibility());
+                    assertEquals(View.GONE, telaPesquisa.getVisibility());
                     assertNotNull(topBar);
                     assertNotNull(searchBar);
+                    assertNotNull(homeSearchHint);
                     assertNotNull(searchInput);
                     assertNotNull(clearSearch);
                     assertNotNull(searchAction);
@@ -591,17 +596,26 @@ public class BrowserChromeRegressionTest {
                     assertNotNull(privacyPill);
 
                     assertEquals("Snav", brandTitle.getText().toString());
+                    assertEquals("Pesquisar ou inserir endereço", homeSearchHint.getText().toString());
+
+                    // Tocar na barra da tela inicial abre a tela dedicada de pesquisa MD3
+                    searchBar.performClick();
+                    assertEquals(View.VISIBLE, telaPesquisa.getVisibility());
                     assertEquals(View.GONE, clearSearch.getVisibility());
                     searchInput.setText("snav");
                     assertEquals(View.VISIBLE, clearSearch.getVisibility());
                     clearSearch.performClick();
                     assertEquals("", searchInput.getText().toString());
                     assertEquals(View.GONE, clearSearch.getVisibility());
+                    activity.onBackPressed();
+                    assertEquals(View.GONE, telaPesquisa.getVisibility());
+                    assertEquals(View.VISIBLE, tela1.getVisibility());
 
-                    // Nenhum elemento do Firefox ou recurso inexistente na tela inicial
+                    // Nenhum elemento do Firefox, Google ou Unsplash na tela inicial
                     assertNull(findVisibleText(tela1, "Firefox"));
                     assertNull(findVisibleText(tela1, "Patrocinado"));
                     assertNull(findVisibleText(tela1, "Você está protegido"));
+                    assertNull(findVisibleText(tela1, "Unsplash"));
                     assertNull(findVisibleByDescription(tela1, "Pesquisa por voz"));
                     assertNull(findVisibleByDescription(tela1, "Modo privado"));
 
@@ -699,6 +713,153 @@ public class BrowserChromeRegressionTest {
                     invoke(activity, "closeAllBrowserTabs", new Class<?>[0]);
                     invoke(activity, "refreshHomeShortcuts", new Class<?>[0]);
                     invoke(activity, "updateHomePrivacyPill", new Class<?>[0]);
+                    invoke(activity, "dismissHomeSearchKeyboard", new Class<?>[0]);
+                }
+            });
+        }
+    }
+
+    @Test
+    public void browserAddressBarUsesTraditionalMd3PillAndRealSnavActions() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                try {
+                    screen(activity, 2);
+
+                    View bar = activity.findViewById(R.id.linear_b);
+                    View pill = activity.findViewById(R.id.browser_address_pill);
+                    View siteInfo = activity.findViewById(R.id.button_toolbar_site_info);
+                    TextView addressText = activity.findViewById(R.id.text_barra);
+                    View readerBtn = activity.findViewById(R.id.button_toolbar_reader);
+                    View newTabBtn = activity.findViewById(R.id.button_toolbar_new_tab);
+                    View tabsBtn = activity.findViewById(R.id.button_toolbar_tabs);
+                    TextView tabCount = activity.findViewById(R.id.text_toolbar_tab_count);
+                    View menuBtn = activity.findViewById(R.id.button_menu);
+
+                    assertEquals(View.VISIBLE, bar.getVisibility());
+                    assertNotNull(pill);
+                    assertNotNull(siteInfo);
+                    assertNotNull(addressText);
+                    assertNotNull(readerBtn);
+                    assertNotNull(newTabBtn);
+                    assertNotNull(tabsBtn);
+                    assertNotNull(tabCount);
+                    assertNotNull(menuBtn);
+
+                    // Sem página HTTPS carregada, o modo de leitura não aparece na pílula
+                    assertEquals(View.GONE, readerBtn.getVisibility());
+
+                    // Formatação de endereço destaca domínio sem www e preserva caminho
+                    CharSequence formatted = MainActivity.formatAddressForToolbar(
+                        "https://www.minecraft.net/pt-br?utm_source=test", 0xFF111111, 0xFF666666);
+                    assertEquals("minecraft.net/pt-br", formatted.toString());
+
+                    CharSequence rootOnly = MainActivity.formatAddressForToolbar(
+                        "https://snav.example.org/", 0xFF111111, 0xFF666666);
+                    assertEquals("snav.example.org", rootOnly.toString());
+
+                    // Botão "+" cria nova aba real e sincroniza o contador na barra superior
+                    assertEquals("1", tabCount.getText().toString());
+                    newTabBtn.performClick();
+                    assertEquals("2", tabCount.getText().toString());
+
+                    // Botão de abas na barra superior abre o painel de abas MD3
+                    screen(activity, 2);
+                    ViewGroup host = activity.findViewById(R.id.snav_snackbar_host);
+                    assertEquals(1, host.getChildCount());
+                    tabsBtn.performClick();
+                    assertEquals(2, host.getChildCount());
+                    assertNotNull(findVisibleText(host.getChildAt(1), "Abas"));
+                    activity.onBackPressed();
+                    assertEquals(1, host.getChildCount());
+
+                    // Tocar na pílula de endereço abre a tela de pesquisa e Voltar retorna ao navegador
+                    pill.performClick();
+                    View telaPesquisa = activity.findViewById(R.id.tela_pesquisa);
+                    assertEquals(View.VISIBLE, telaPesquisa.getVisibility());
+                    activity.onBackPressed();
+                    assertEquals(View.GONE, telaPesquisa.getVisibility());
+                    assertEquals(View.VISIBLE, activity.findViewById(R.id.tela2).getVisibility());
+                } finally {
+                    invoke(activity, "closeAllBrowserTabs", new Class<?>[0]);
+                    invoke(activity, "dismissHomeSearchKeyboard", new Class<?>[0]);
+                }
+            });
+        }
+    }
+
+    @Test
+    public void searchScreenUsesTraditionalMd3WithLocalRecentSearchesAndSuggestions() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                BrowserLibraryStore store = new BrowserLibraryStore(activity);
+                java.util.List<String> savedSearches = new java.util.ArrayList<>(store.getRecentSearches());
+                java.util.List<BrowserLibraryStore.Entry> savedHistory = new java.util.ArrayList<>(store.getHistory());
+                try {
+                    store.clearRecentSearches();
+                    store.clearHistory();
+                    store.addRecentSearch("minecraft java");
+                    store.addRecentSearch("material design 3");
+                    store.addVisit("Documentação MDN", "https://developer.mozilla.org/pt-BR");
+
+                    screen(activity, 1);
+                    activity.findViewById(R.id.linear_barra_pesquisa).performClick();
+
+                    View telaPesquisa = activity.findViewById(R.id.tela_pesquisa);
+                    View backBtn = activity.findViewById(R.id.button_search_back);
+                    android.widget.EditText searchInput = activity.findViewById(R.id.edittext1);
+                    ViewGroup suggestions = activity.findViewById(R.id.search_suggestions_container);
+
+                    assertEquals(View.VISIBLE, telaPesquisa.getVisibility());
+                    assertNotNull(backBtn);
+                    assertNotNull(findVisibleText(suggestions, "Pesquisas recentes"));
+                    assertNotNull(findVisibleText(suggestions, "Limpar"));
+                    assertNotNull(findVisibleText(suggestions, "material design 3"));
+                    assertNotNull(findVisibleText(suggestions, "minecraft java"));
+                    assertNotNull(findVisibleText(suggestions, "Visitados recentemente"));
+                    assertNotNull(findVisibleText(suggestions, "Documentação MDN"));
+
+                    // Sem elementos do Google ou Firefox (Em alta, microfone, câmera/Lens, seletor externo)
+                    assertNull(findVisibleText(telaPesquisa, "Em alta no Google"));
+                    assertNull(findVisibleText(telaPesquisa, "Firefox"));
+                    assertNull(findVisibleByDescription(telaPesquisa, "Pesquisa por voz"));
+                    assertNull(findVisibleByDescription(telaPesquisa, "Google Lens"));
+
+                    // Botão diagonal (↖) preenche o campo sem disparar navegação
+                    View fillBtn = findVisibleByDescription(
+                        suggestions, "Preencher pesquisa: minecraft java");
+                    assertNotNull(fillBtn);
+                    fillBtn.performClick();
+                    assertEquals("minecraft java", searchInput.getText().toString());
+
+                    // Filtragem ao vivo mostra ação primária e filtra biblioteca local
+                    searchInput.setText("developer");
+                    assertNotNull(findVisibleText(suggestions, "Pesquisar \"developer\""));
+                    assertNotNull(findVisibleText(suggestions, "Documentação MDN"));
+
+                    // Limpar campo restaura lista inicial e botão "Limpar" apaga pesquisas recentes
+                    activity.findViewById(R.id.button_clear_search).performClick();
+                    View clearRecentBtn = findVisibleText(suggestions, "Limpar");
+                    assertNotNull(clearRecentBtn);
+                    clearRecentBtn.performClick();
+                    assertTrue(store.getRecentSearches().isEmpty());
+                    assertNull(findVisibleText(suggestions, "Pesquisas recentes"));
+
+                    // Botão voltar fecha a tela de pesquisa e retorna à tela inicial
+                    backBtn.performClick();
+                    assertEquals(View.GONE, telaPesquisa.getVisibility());
+                    assertEquals(View.VISIBLE, activity.findViewById(R.id.tela1).getVisibility());
+                } finally {
+                    store.clearRecentSearches();
+                    for (int i = savedSearches.size() - 1; i >= 0; i--) {
+                        store.addRecentSearch(savedSearches.get(i));
+                    }
+                    store.clearHistory();
+                    for (int i = savedHistory.size() - 1; i >= 0; i--) {
+                        BrowserLibraryStore.Entry h = savedHistory.get(i);
+                        store.addVisit(h.title, h.url);
+                    }
+                    invoke(activity, "closeSearchScreen", new Class<?>[]{boolean.class}, false);
                     invoke(activity, "dismissHomeSearchKeyboard", new Class<?>[0]);
                 }
             });
