@@ -6,8 +6,6 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.ViewGroup;
-import android.widget.EditText;
-import android.widget.LinearLayout;
 import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -23,12 +21,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
-import java.net.URL;
 import java.net.URI;
-import java.security.MessageDigest;
-import java.util.Locale;
-import org.json.JSONArray;
-import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +33,8 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Runtime-level extension management. Gecko remains the source of truth. */
 final class ExtensionManager implements WebExtensionController.PromptDelegate, WebExtension.ActionDelegate {
-    static final int REQUEST_XPI = 6123;
+    static final int REQUEST_XPI = 6124;
+    static final String MOZILLA_CATALOG_URL = "https://addons.mozilla.org/pt-BR/firefox/extensions/";
     private final WeakReference<Activity> activity;
     private final WebExtensionController controller;
     private final GeckoRuntime runtime;
@@ -136,17 +130,16 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         if (a != null) Toast.makeText(a, message, Toast.LENGTH_LONG).show();
     }
 
-    void show() {
+    AlertDialog show() {
         final Activity a = owner();
-        if (a == null) return;
-        final String[] options = {"Instaladas", "Ações das extensões", "Catálogo Mozilla", "Instalar de um link HTTPS", "Instalar arquivo XPI", "Sobre a compatibilidade"};
-        new MaterialAlertDialogBuilder(a).setTitle("Extensões")
+        if (a == null) return null;
+        final String[] options = {"Instaladas", "Ações das extensões", "Catálogo Mozilla", "Instalar arquivo XPI", "Sobre a compatibilidade"};
+        return new MaterialAlertDialogBuilder(a).setTitle("Extensões")
             .setItems(options, (dialog, which) -> {
                 if (which == 0) list();
                 else if (which == 1) showActions();
-                else if (which == 2) askCatalog();
-                else if (which == 3) askUrl();
-                else if (which == 4) pickFile();
+                else if (which == 2) openPage.accept(MOZILLA_CATALOG_URL);
+                else if (which == 3) pickFile();
                 else new MaterialAlertDialogBuilder(a).setTitle("Compatibilidade")
                     .setMessage("O GeckoView aceita extensões assinadas pela Mozilla. Algumas funções de extensões, incluindo a integração completa de abas e menus de contexto, ainda não estão disponíveis no Snav. A instalação não garante que a extensão funcione.")
                     .setPositiveButton("Entendi", null).show();
@@ -162,7 +155,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         new MaterialAlertDialogBuilder(a).setTitle("Baixar extensão?")
             .setMessage("A página solicitou um XPI de " + uri.getHost()
                 + ". O servidor e possíveis destinos HTTPS de redirecionamento receberão solicitações. Você verá as permissões antes de instalar.")
-            .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(address, null)).show();
+            .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(address)).show();
     }
 
     private void pickFile() {
@@ -204,36 +197,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
             }).show();
     }
 
-    private void askUrl() {
-        final Activity a = owner();
-        if (a == null || installing) { notifyUser("Aguarde a instalação em andamento"); return; }
-        EditText input = new EditText(a);
-        input.setSingleLine(true);
-        input.setHint("https://exemplo.com/extensao.xpi");
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        LinearLayout box = new LinearLayout(a);
-        box.setPadding(dp(a, 24), 0, dp(a, 24), 0);
-        box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        AlertDialog dialog = new MaterialAlertDialogBuilder(a).setTitle("Instalar de um link")
-            .setMessage("Use um link HTTPS para um arquivo XPI assinado. O servidor pode redirecionar para outros endereços HTTPS.")
-            .setView(box).setNegativeButton("Cancelar", null).setPositiveButton("Continuar", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String address = input.getText().toString().trim();
-            Uri uri = Uri.parse(address);
-            if (address.length() > 8192 || address.matches(".*\\s+.*") || !"https".equalsIgnoreCase(uri.getScheme())
-                || uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null) {
-                input.setError("Insira um link HTTPS válido, sem credenciais"); return;
-            }
-            dialog.dismiss();
-            new MaterialAlertDialogBuilder(a).setTitle("Baixar extensão?")
-                .setMessage("O servidor " + uri.getHost() + " e possíveis destinos HTTPS de redirecionamento receberão solicitações. Você verá as permissões antes de instalar.")
-                .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(address, null))
-                .show();
-        }));
-        dialog.show();
-    }
-
-    private void download(final String address, final String expectedHash) {
+    private void download(final String address) {
         final Activity a = owner();
         if (a == null || installing) return;
         installing = true;
@@ -263,8 +227,6 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                     try (InputStream in = connection.getInputStream()) { staged = stage(in, cacheDir); }
                     break;
                 }
-                if (expectedHash != null && !expectedHash.equalsIgnoreCase(sha256(staged)))
-                    throw new IOException("A integridade do arquivo não corresponde ao catálogo");
                 final String origin = "HTTPS: " + target.getHost();
                 final List<String> warnings = ExtensionCompatibilityChecker.inspect(staged);
                 final File result = staged;
@@ -274,109 +236,6 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 main.post(() -> failed("Não foi possível baixar ou validar a extensão."));
             } finally { if (connection != null) connection.disconnect(); }
         });
-    }
-
-    private static String sha256(File file) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        byte[] buffer = new byte[8192];
-        try (InputStream input = new java.io.FileInputStream(file)) {
-            int read;
-            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
-        }
-        StringBuilder value = new StringBuilder(64);
-        for (byte b : digest.digest()) value.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-        return value.toString();
-    }
-
-    private static final class CatalogEntry {
-        final String name, summary, version, url, hash;
-        CatalogEntry(String name, String summary, String version, String url, String hash) {
-            this.name = name; this.summary = summary; this.version = version; this.url = url; this.hash = hash;
-        }
-    }
-
-    private void askCatalog() {
-        Activity a = owner();
-        if (a == null) return;
-        EditText search = new EditText(a);
-        search.setSingleLine(true); search.setHint("Nome da extensão (opcional)");
-        search.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
-        LinearLayout box = new LinearLayout(a);
-        box.setPadding(dp(a, 24), 0, dp(a, 24), 0);
-        box.addView(search, new LinearLayout.LayoutParams(-1, -2));
-        new MaterialAlertDialogBuilder(a).setTitle("Catálogo Mozilla")
-            .setMessage("O termo pesquisado será enviado à Mozilla. O catálogo indica compatibilidade com Android, mas não garante que todas as funções funcionem no Snav.")
-            .setView(box).setNegativeButton("Cancelar", null).setPositiveButton("Pesquisar", (d, w) ->
-                loadCatalog(search.getText().toString().trim())).show();
-    }
-
-    private static String localized(JSONObject object, String fallback) {
-        if (object == null) return fallback;
-        String text = object.optString("pt-BR", "");
-        if (text.isEmpty()) text = object.optString("en-US", "");
-        if (text.isEmpty()) {
-            java.util.Iterator<String> keys = object.keys();
-            if (keys.hasNext()) text = object.optString(keys.next(), "");
-        }
-        return text.isEmpty() ? fallback : text;
-    }
-
-    private void loadCatalog(final String query) {
-        if (owner() == null) return;
-        notifyUser("Consultando catálogo…");
-        worker.execute(() -> {
-            HttpsURLConnection connection = null;
-            try {
-                String address = "https://addons.mozilla.org/api/v5/addons/search/?app=android&appversion=160.0&type=extension&promoted=recommended&page_size=10&lang=pt-BR&q="
-                    + java.net.URLEncoder.encode(query, "UTF-8");
-                connection = (HttpsURLConnection) new URL(address).openConnection();
-                connection.setInstanceFollowRedirects(false); connection.setConnectTimeout(15000); connection.setReadTimeout(30000);
-                if (connection.getResponseCode() != 200) throw new IOException("Catálogo indisponível");
-                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-                try (InputStream input = connection.getInputStream()) {
-                    byte[] buffer = new byte[8192]; int count, total = 0;
-                    while ((count = input.read(buffer)) != -1) {
-                        total += count;
-                        if (total > 4 * 1024 * 1024) throw new IOException("Resposta muito grande");
-                        bytes.write(buffer, 0, count);
-                    }
-                }
-                JSONArray results = new JSONObject(bytes.toString("UTF-8")).getJSONArray("results");
-                List<CatalogEntry> entries = new ArrayList<>();
-                for (int i = 0; i < results.length(); i++) {
-                    JSONObject item = results.optJSONObject(i);
-                    if (item == null) continue;
-                    JSONObject version = item.optJSONObject("current_version");
-                    JSONObject file = version == null ? null : version.optJSONObject("file");
-                    if (file == null) continue;
-                    String url = file.optString("url", ""), hash = file.optString("hash", "");
-                    if (!hash.matches("(?i)sha256:[0-9a-f]{64}")) continue;
-                    try { ExtensionDownloadPolicy.parse(url); } catch (Exception invalid) { continue; }
-                    entries.add(new CatalogEntry(localized(item.optJSONObject("name"), "Extensão"),
-                        localized(item.optJSONObject("summary"), "Sem descrição"), version.optString("version", ""),
-                        url, hash.substring(7)));
-                }
-                main.post(() -> showCatalog(entries));
-            } catch (Exception error) {
-                main.post(() -> notifyUser("Não foi possível consultar o catálogo"));
-            } finally { if (connection != null) connection.disconnect(); }
-        });
-    }
-
-    private void showCatalog(List<CatalogEntry> entries) {
-        Activity a = owner(); if (a == null) return;
-        if (entries.isEmpty()) {
-            new MaterialAlertDialogBuilder(a).setTitle("Catálogo Mozilla").setMessage("Nenhuma extensão recomendada encontrada")
-                .setPositiveButton("Fechar", null).show(); return;
-        }
-        String[] names = new String[entries.size()];
-        for (int i = 0; i < names.length; i++) names[i] = entries.get(i).name + " · " + entries.get(i).version;
-        new MaterialAlertDialogBuilder(a).setTitle("Catálogo Mozilla").setItems(names, (dialog, selected) -> {
-            CatalogEntry item = entries.get(selected);
-            new MaterialAlertDialogBuilder(a).setTitle(item.name).setMessage(item.summary
-                + "\n\nVersão " + item.version + "\nO download pode usar redirecionamentos HTTPS. A compatibilidade com o Snav não é garantida.")
-                .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(item.url, item.hash)).show();
-        }).setNegativeButton("Fechar", null).show();
     }
 
     private static File stage(InputStream input, File directory) throws IOException {

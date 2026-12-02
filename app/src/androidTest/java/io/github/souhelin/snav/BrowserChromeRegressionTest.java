@@ -228,7 +228,7 @@ public class BrowserChromeRegressionTest {
                 View browserRoot = browserSheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
                 assertNotNull(browserRoot);
                 for (String label : new String[]{"Voltar", "Avançar", "Compartilhar",
-                    "Salvar nos favoritos", "Informações do site", "Modo de leitura",
+                    "Salvar nos favoritos", "Informações do site", "Modo de leitura", "Site de computador",
                     "Extensões", "Mais", "Histórico", "Favoritos", "Downloads", "Abas",
                     "Configurar atalhos", "Ferramentas"}) {
                     assertNotNull("Esperado no menu de navegação: " + label, findVisibleText(browserRoot, label));
@@ -237,7 +237,7 @@ public class BrowserChromeRegressionTest {
                     findVisibleText(browserRoot, "Atualizar") != null || findVisibleText(browserRoot, "Parar") != null);
                 assertTrue("Badge do modo de leitura deve estar visível",
                     findVisibleText(browserRoot, "Desativado") != null || findVisibleText(browserRoot, "Ativado") != null);
-                for (String unsupported : new String[]{"VPN", "Senhas", "Site de computador", "Entrar", "Imprimir", "Salvar como PDF"}) {
+                for (String unsupported : new String[]{"VPN", "Senhas", "Entrar", "Imprimir", "Salvar como PDF"}) {
                     assertNull("Função inexistente no Snav não deve aparecer: " + unsupported, findVisibleText(browserRoot, unsupported));
                 }
                 assertNull(findVisibleText(browserRoot, "Gerenciar extensões"));
