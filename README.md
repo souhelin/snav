@@ -1,6 +1,6 @@
 # Snav Browser
 
-Snav é um navegador Android construído para navegação simples, interface minimalista, baixo consumo de recursos e evolução sustentável.
+Um navegador para Android com foco em navegação simples, privacidade e uma interface própria. O Snav usa **GeckoView**, componente da Mozilla para exibir conteúdo da web.
 
 ![Logo do Snav](image/logo.png)
 
@@ -9,9 +9,11 @@ Snav é um navegador Android construído para navegação simples, interface min
 
 ## Sobre o desenvolvimento
 
-O Snav parte de um projeto que comecei há alguns anos e que estou retomando e desenvolvendo novamente. Atualmente, utilizo ferramentas de inteligência artificial como apoio no desenvolvimento. Ainda assim, reviso as alterações e verifico o que foi produzido para avaliar se está correto e se faz sentido para o projeto.
+O Snav parte de um projeto que comecei há alguns anos e que estou retomando e desenvolvendo novamente. Atualmente, utilizo ferramentas de inteligência artificial como apoio no desenvolvimento. Ainda assim, reviso as alterações e verifico o que foi produzido para avaliar se está correto e se faz sentido para o projeto. Isso não garante que tudo esteja livre de erros.
 
 A manutenção é feita somente por mim, como um projeto pessoal e de hobby. Tento manter o projeto em evolução, mas a frequência das atualizações pode variar: algumas podem sair em intervalos curtos, enquanto outras podem demorar ou não acontecer por um período, dependendo do tempo e das limitações que tenho.
+
+> A documentação descreve o código desta branch. Isso não significa que todos os recursos estejam disponíveis em uma versão distribuída do aplicativo.
 
 ## Princípios do projeto
 
@@ -21,59 +23,131 @@ A manutenção é feita somente por mim, como um projeto pessoal e de hobby. Ten
 - Evitar dependências desnecessárias.
 - Manter compatibilidade com a arquitetura Android nativa existente.
 
-## Funcionalidades presentes na base atual
+## Visão geral
 
-- Navegação web por Android WebView.
-- Campo de pesquisa com envio de consultas.
-- Interface MD3 com tema claro/escuro e cores semânticas.
-- Material Symbols Rounded e feedback ripple.
-- Bottom sheet com informações do site.
-- Indicador linear de carregamento.
-- Preferências para JavaScript e escurecimento de páginas.
-- Limpeza de cache e histórico.
-- Cookies first-party permitidos e cookies de terceiros bloqueados por padrão, com controle persistente.
-- Filtro local, limitado e desativável para domínios conhecidos de rastreadores de terceiros.
-- Preferência Do Not Track opcional para navegações iniciadas pelo Snav.
-- Política HTTPS-only: HTTP oferece somente tentativa de upgrade para HTTPS; tráfego cleartext e downloads HTTP são bloqueados.
-- Limpeza por origem de DOM storage e tentativa limitada de expiração de cookies visíveis.
-- Filtro local também aplicado a requisições de Service Worker suportadas no Android API 24+.
-- Atalho às configurações Android para revogação global de permissões; localização WebView pode ser limpa por origem.
-- Solicitações de câmera, microfone e localização mediadas por confirmação no site e permissões Android em tempo de execução.
-- Downloads com confirmação explícita antes de iniciar.
-- Diagnósticos locais limitados e tratamento de falhas.
-- R8/ProGuard e redução de recursos em release.
-- Workflow de release com validação e verificação de assinatura.
+O Snav mantém uma interface enxuta e controles acessíveis no próprio aplicativo. A organização visual segue os princípios do **Material Design 3 tradicional**, adaptados à identidade do navegador:
 
-Consulte [CHANGELOG.md](CHANGELOG.md) para o histórico detalhado.
+- Hierarquia clara de títulos e informações.
+- Cores organizadas por funções semânticas, com suporte aos temas claro e escuro.
+- Tipografia legível e níveis de ênfase consistentes.
+- Superfícies e cantos moderados, sem decoração desnecessária.
+- Estados de interação perceptíveis e feedback breve.
+- Componentes usados quando ajudam na navegação, sem ocupar espaço à toa.
 
-## Segurança e privacidade
+A aparência acompanha o tema do dispositivo. Em aparelhos compatíveis, **Cores dinâmicas** pode usar a paleta do sistema; a opção também pode ser desativada para manter as cores do Snav. Quando o recurso não está disponível, o aplicativo usa sua própria paleta. As mensagens breves usam Snackbar, incluindo a opção de desfazer ao desafixar uma página.
 
-O manifesto desabilita backup Android e permite HTTP no nível da plataforma para suportar a escolha explícita do usuário após o aviso do Snav. Cleartext global está desativado: navegações HTTP oferecem somente upgrade para HTTPS e downloads HTTP são bloqueados. Erros de certificado SSL são cancelados. O filtro de rastreadores usa uma lista local pequena e não bloqueia todo rastreamento. DNT só é enviado nas navegações iniciadas pelo Snav que usam o helper de cabeçalhos. A limpeza por site é limitada e não garante remoção de todos os cookies, caches ou armazenamentos internos. Novos clientes de rede não devem fazer chamadas HTTP em segundo plano.
+Veja [cores e mensagens](docs/MATERIAL_COLOR_E_SNACKBAR.md) para os detalhes da implementação visual.
 
-A política e o plano de evolução estão em [docs/PRIVACY_SECURITY_POLICY.md](docs/PRIVACY_SECURITY_POLICY.md). A documentação distingue recursos existentes de itens planejados para evitar alegações incorretas.
+## Navegação
+
+- Pesquise ou abra endereços pela tela de pesquisa.
+- Acesse abas, favoritos, histórico e downloads pelo menu. Cada aba usa uma sessão Gecko independente; a integração de abas com extensões ainda é limitada.
+- A tela inicial exibe até quatro atalhos fixados e quatro páginas recentes. Os atalhos podem ser editados e gerenciados.
+- Puxe a página para baixo a partir do topo para tentar atualizá-la. O gesto depende da resposta do Gecko e pode ser rejeitado para evitar atualizações acidentais. Em páginas curtas, sem rolagem, o gesto não funcionou no emulador testado; nesse caso, use a opção de recarregar no menu. Consulte [atualização por arrasto](docs/PULL_TO_REFRESH.md).
+- Consulte informações do site e use o modo de leitura ou a tradução quando estiverem disponíveis. O resultado depende da página e dos serviços envolvidos.
+
+As correções de interface, permissões e lacunas conhecidas da integração estão registradas na [revisão do GeckoView](docs/REVISAO_GECKOVIEW_E_INTERFACE.md).
+
+## Extensões
+
+Em **Ferramentas > Extensões**, o gerenciador permite pesquisar no catálogo da Mozilla e instalar arquivos XPI por HTTPS ou pelo seletor de arquivos. O download e a instalação pedem confirmação. O GeckoView verifica o pacote e sua assinatura.
+
+A tela também oferece controles para ativar, desativar, atualizar e remover extensões, além de revogar permissões opcionais.
+
+A instalação de uma extensão não garante compatibilidade. A integração com abas e menus de contexto é limitada, e o Snav não oferece um canal genérico de mensagens nativas para extensões de terceiros. O suporte a cada extensão e às suas APIs depende do GeckoView e do que o aplicativo implementa.
+
+Consulte [extensões no GeckoView](docs/EXTENSOES_GECKOVIEW.md) para conhecer os detalhes, limites e orientações de desenvolvimento.
+
+## Navegador padrão
+
+Em **Ferramentas > Navegador padrão**, toque em **Definir navegador padrão** e confirme a escolha no Android. No Android 8 e 9, a opção abre as configurações de aplicativos padrão do sistema. A escolha pode ser alterada a qualquer momento; o estado exibido é atualizado ao voltar ao Snav.
+
+Links web recebidos de outros aplicativos abrem no Snav quando ele for escolhido pelo Android. Uma aba vazia é reutilizada; caso contrário, o link abre em uma nova aba quando houver espaço. Ao atingir o limite de 12 abas, o link é aberto na aba atual. Endereços HTTP continuam bloqueados: o Snav pergunta se deve tentar a versão HTTPS. Ao voltar de um link externo, o Snav percorre o histórico da página e, ao chegar ao início, fecha a Activity para retornar ao aplicativo anterior. O Android pode direcionar links de determinados sites diretamente para seus respectivos aplicativos, de acordo com as configurações de links do dispositivo.
+
+## Privacidade e segurança
+
+O Snav usa as configurações de proteção contra rastreamento do GeckoView e o isolamento dinâmico de cookies de terceiros. A navegação por HTTP é bloqueada; quando possível, o aplicativo tenta acessar a versão HTTPS do endereço. Erros de certificado não são ignorados.
+
+Outros controles:
+
+- Downloads exigem confirmação antes de iniciar.
+- Solicitações de localização, câmera e microfone passam pela confirmação no aplicativo e pelas permissões do Android, quando necessárias.
+- A limpeza de dados por site usa a API do GeckoView. Ela não garante a remoção de dados pertencentes a origens de terceiros.
+- Do Not Track é enviado nas navegações iniciadas pelo Snav que usam esse cabeçalho. Os sites podem ignorar o sinal.
+
+Essas medidas não bloqueiam todo rastreamento nem eliminam todos os riscos. A [política de privacidade e segurança](docs/PRIVACY_SECURITY_POLICY.md) descreve os requisitos e as limitações. Trechos escritos para o antigo WebView devem ser lidos junto à [documentação da migração para GeckoView](docs/GECKOVIEW_MIGRATION.md).
+
+## Ícone do aplicativo
+
+No Android 13 ou posterior, o ícone pode acompanhar as cores do tema do dispositivo quando os ícones temáticos estão ativados e o launcher oferece suporte. Nos demais casos, o Snav usa o ícone colorido.
+
+Veja [detalhes do ícone temático](docs/THEMED_APP_ICON.md).
 
 ## Desenvolvimento
 
-- Plataforma: Android.
-- Linguagem principal: Java.
-- Interface: XML.
-- Navegação: Android WebView.
-- SDK de compilação: 35.
-- SDK mínimo: 21.
-- Material Components: dependência já utilizada pelo projeto.
+| Item | Configuração |
+|---|---|
+| Plataforma | Android |
+| Android mínimo | API 26 (Android 8.0) |
+| SDK de compilação | API 37 |
+| SDK de destino | API 35 |
+| Linguagem principal | Java 17 |
+| Interface | Android Views/XML e Compose Material 3 na atualização por arrasto |
+| Android Gradle Plugin | 9.1.1 |
+| Gradle | 9.3.1 |
+| GeckoView | 160.0.20261116130455 |
+| Identificador do aplicativo | `io.github.souhelin.snav` |
+| ABIs de distribuição | ARM64 e ARMv7 |
 
-Leia [AGENTS.md](AGENTS.md) antes de alterar o código. Ele contém as regras obrigatórias de arquitetura, identidade visual, segurança, desempenho e validação.
+A mudança do identificador faz o Android tratar esta versão como um aplicativo separado da versão anterior. Ela não atualiza a instalação antiga nem transfere automaticamente dados, extensões ou permissões. A publicação também exige um cadastro correspondente na loja e uma configuração de assinatura adequada.
 
-Comandos de verificação disponíveis:
+### Ambiente
+
+O repositório não inclui Gradle Wrapper. Antes de compilar, instale:
+
+- JDK 17.
+- Gradle 9.3.1.
+- Android SDK 37.
+- Android Build Tools 36.0.0.
+
+### Build e testes
+
+Para executar os testes unitários e gerar uma build de depuração:
 
 ```bash
-./gradlew test
-./gradlew assembleDebug
-./gradlew assembleRelease
+gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-A release exige configuração de assinatura válida no ambiente. Não considere uma compilação concluída sem verificar o resultado do Gradle e a assinatura quando aplicável.
+Para executar os testes instrumentados em um emulador x86_64 conectado:
 
-## Licença
+```bash
+gradle -PsnavEmulatorTest=true :app:connectedDebugAndroidTest
+```
 
-MIT License. Consulte [LICENSE](LICENSE).
+A propriedade seleciona x86_64 para o emulador. As compilações normais continuam usando as ABIs de distribuição. Execute os testes instrumentados em uma instalação isolada: os testes de extensões instalam e removem pacotes de teste.
+
+O workflow [Android PR verification](.github/workflows/android-pr-verify.yml) executa build, testes unitários e testes em emulador. Os testes no emulador não substituem a validação em dispositivos físicos.
+
+### Release
+
+Para gerar um Android App Bundle (AAB) com as ABIs de distribuição:
+
+```bash
+gradle -PsnavBuildBundle=true :app:bundleRelease
+```
+
+Essa propriedade mantém os arquivos intermediários do AAB separados dos APKs por arquitetura.
+
+Para gerar uma release assinada, configure as variáveis de ambiente `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`, e execute:
+
+```bash
+gradle :app:assembleRelease
+```
+
+Sem todas as variáveis, o projeto pode gerar uma release não assinada para validar o build. Não compartilhe chaves ou senhas. O [workflow de release](.github/workflows/android-release.yml) descreve a configuração de CI, quando disponível.
+
+## Documentação do projeto
+
+Antes de contribuir, leia [AGENTS.md](AGENTS.md). Consulte também o [histórico de alterações](CHANGELOG.md). Resultados registrados no changelog se referem às versões e aos testes indicados em cada entrada.
+
+O código do Snav está sob a [licença MIT](LICENSE). A documentação dos recursos e as dependências podem ter licenças próprias.

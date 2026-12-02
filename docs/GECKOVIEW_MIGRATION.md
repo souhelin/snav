@@ -1,5 +1,17 @@
 # GeckoView migration — implementation and validation
 
+> **Historical record:** the implementation and validation details below
+> describe the migration branch at the time stated in this document. Subsequent
+> changes added tab management, extensions and automated tests; see the current
+> [README](../README.md), [extension documentation](EXTENSOES_GECKOVIEW.md) and
+> [pull-to-refresh documentation](PULL_TO_REFRESH.md). Historical test results
+> do not validate the current revision.
+
+> **Correção em 26/11/2026:** as referências abaixo a uma UI de prompts
+> embutida no GeckoView estavam incorretas. Um `PromptDelegate` nulo não
+> fornece diálogos/seletor prontos. Veja o delegate implementado nesta revisão
+> e as limitações restantes em [Revisão do GeckoView](REVISAO_GECKOVIEW_E_INTERFACE.md).
+
 ## Current implementation
 
 The browser surface in `app/src/main/res/layout/main.xml` is now

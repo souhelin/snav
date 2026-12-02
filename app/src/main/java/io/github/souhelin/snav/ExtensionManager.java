@@ -44,7 +44,9 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private final WeakReference<Activity> activity;
     private final WebExtensionController controller;
     private final GeckoRuntime runtime;
-    private final GeckoSession browserSession;
+    private GeckoSession browserSession;
+    private final java.util.Set<GeckoSession> knownSessions =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private final Consumer<String> openPage;
     private final Map<String, WebExtension> registered = new LinkedHashMap<>();
     private final Map<String, WebExtension.Action> browserActions = new LinkedHashMap<>();
@@ -64,12 +66,37 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         activity = new WeakReference<>(owner);
         this.runtime = runtime;
         this.browserSession = browserSession;
+        if (browserSession != null) knownSessions.add(browserSession);
         this.openPage = openPage;
         controller = runtime.getWebExtensionController();
         controller.setPromptDelegate(this);
         controller.list().accept(extensions -> {
             if (!closed) for (WebExtension extension : extensions) attachExtension(extension);
         }, error -> android.util.Log.w("SnavExtensions", "Não foi possível carregar delegates de extensões", error));
+    }
+
+    void attachToSession(GeckoSession target) {
+        if (closed || target == null) return;
+        knownSessions.add(target);
+        for (WebExtension ext : registered.values()) {
+            target.getWebExtensionController().setActionDelegate(
+                ext, ext.metaData.enabled ? this : null);
+        }
+    }
+
+    void setActiveSession(GeckoSession target) {
+        if (closed || target == null) return;
+        browserSession = target;
+        attachToSession(target);
+        onPageChanged();
+    }
+
+    void detachSession(GeckoSession target) {
+        if (target == null) return;
+        knownSessions.remove(target);
+        for (WebExtension ext : registered.values()) {
+            target.getWebExtensionController().setActionDelegate(ext, null);
+        }
     }
 
     void setActive(boolean value) {
@@ -86,9 +113,13 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         denyPending();
         if (popupDialog != null) popupDialog.dismiss();
         for (WebExtension ext : registered.values()) {
-            browserSession.getWebExtensionController().setActionDelegate(ext, null);
+            for (GeckoSession s : knownSessions) {
+                s.getWebExtensionController().setActionDelegate(ext, null);
+            }
             ext.setActionDelegate(null);
+            ext.setTabDelegate(null);
         }
+        knownSessions.clear();
         registered.clear();
         if (controller.getPromptDelegate() == this) controller.setPromptDelegate(null);
         worker.shutdown();
@@ -438,13 +469,18 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         appendPermissions(info, "Sites opcionais concedidos", meta.grantedOptionalOrigins);
         appendPermissions(info, "Dados opcionais concedidos", meta.grantedOptionalDataCollectionPermissions);
         info.append("\n\nAlgumas APIs e ações da extensão podem não estar disponíveis no Snav.");
-        final String[] options = {meta.enabled ? "Desativar" : "Ativar", "Verificar atualização", "Revogar permissões opcionais", "Desinstalar"};
+        final boolean hasOptions = meta.enabled && isOwnOptionsPage(meta.baseUrl, meta.optionsPageUrl);
+        final String[] options = hasOptions
+            ? new String[]{"Configurações da extensão", meta.enabled ? "Desativar" : "Ativar", "Verificar atualização", "Revogar permissões opcionais", "Desinstalar"}
+            : new String[]{meta.enabled ? "Desativar" : "Ativar", "Verificar atualização", "Revogar permissões opcionais", "Desinstalar"};
         AlertDialog detailsDialog = new MaterialAlertDialogBuilder(a).setTitle(name(extension)).setMessage(info.toString())
             .setPositiveButton("Ações", (dialog, which) -> new MaterialAlertDialogBuilder(a).setTitle(name(extension))
                 .setItems(options, (d, selected) -> {
-                    if (selected == 0) toggle(extension);
-                    else if (selected == 1) update(extension);
-                    else if (selected == 2) revoke(extension);
+                    if (hasOptions && selected == 0) { openOptionsPage(extension); return; }
+                    int action = selected - (hasOptions ? 1 : 0);
+                    if (action == 0) toggle(extension);
+                    else if (action == 1) update(extension);
+                    else if (action == 2) revoke(extension);
                     else uninstall(extension);
                 }).setNegativeButton("Cancelar", null).show())
             .setNegativeButton("Voltar", (dialog, which) -> list()).create();
@@ -459,19 +495,29 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         if (closed || extension == null) return;
         registered.put(extension.id, extension);
         if (!extension.metaData.enabled) {
-            browserSession.getWebExtensionController().setActionDelegate(extension, null);
+            for (GeckoSession s : knownSessions) {
+                s.getWebExtensionController().setActionDelegate(extension, null);
+            }
             extension.setActionDelegate(null);
             removeActions(extension.id); return;
         }
         extension.setActionDelegate(this);
-        browserSession.getWebExtensionController().setActionDelegate(extension, this);
+        extension.setTabDelegate(new WebExtension.TabDelegate() {
+            @Override public void onOpenOptionsPage(WebExtension source) { openOptionsPage(source); }
+        });
+        for (GeckoSession s : knownSessions) {
+            s.getWebExtensionController().setActionDelegate(extension, this);
+        }
     }
 
     private void removeActions(String id) {
         WebExtension old = registered.remove(id);
         if (old != null) {
-            browserSession.getWebExtensionController().setActionDelegate(old, null);
+            for (GeckoSession s : knownSessions) {
+                s.getWebExtensionController().setActionDelegate(old, null);
+            }
             old.setActionDelegate(null);
+            old.setTabDelegate(null);
         }
         browserActions.remove(id); browserOverrides.remove(id);
         pageActions.remove(id); pageOverrides.remove(id);
@@ -492,6 +538,68 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     void onPageChanged() {
         browserOverrides.clear(); pageOverrides.clear();
         if (popupDialog != null) popupDialog.dismiss();
+    }
+
+    static final class MenuEntry {
+        final WebExtension extension;
+        final String title;
+        final String subtitle;
+        final boolean hasAction;
+        MenuEntry(WebExtension extension, String title, String subtitle, boolean hasAction) {
+            this.extension = extension;
+            this.title = title;
+            this.subtitle = subtitle;
+            this.hasAction = hasAction;
+        }
+    }
+
+    private WebExtension.Action activeActionFor(String id) {
+        WebExtension.Action browser = resolved(browserActions.get(id), browserOverrides.get(id));
+        if (browser != null && Boolean.TRUE.equals(browser.enabled)) return browser;
+        WebExtension.Action page = resolved(pageActions.get(id), pageOverrides.get(id));
+        if (page != null && Boolean.TRUE.equals(page.enabled)) return page;
+        return null;
+    }
+
+    int enabledCount() {
+        if (closed) return 0;
+        int count = 0;
+        for (WebExtension ext : registered.values()) {
+            if (ext != null && ext.metaData != null && ext.metaData.enabled) count++;
+        }
+        return count;
+    }
+
+    List<MenuEntry> menuEntries(boolean pageAvailable) {
+        List<MenuEntry> items = new ArrayList<>();
+        if (closed) return items;
+        for (Map.Entry<String, WebExtension> item : registered.entrySet()) {
+            WebExtension ext = item.getValue();
+            if (ext == null || ext.metaData == null || !ext.metaData.enabled) continue;
+            WebExtension.Action action = pageAvailable ? activeActionFor(item.getKey()) : null;
+            boolean actionable = action != null;
+            String extName = name(ext);
+            String actionTitle = actionable && action.title != null && !action.title.trim().isEmpty()
+                ? action.title.trim() : null;
+            String sub = actionable
+                ? (actionTitle != null && !actionTitle.equalsIgnoreCase(extName) ? actionTitle : "Executar nesta página")
+                : (ext.metaData.description != null && !ext.metaData.description.trim().isEmpty()
+                    ? ext.metaData.description.trim() : "Gerenciar extensão");
+            items.add(new MenuEntry(ext, extName, sub, actionable));
+        }
+        return items;
+    }
+
+    void triggerMenuEntry(WebExtension extension, boolean pageAvailable) {
+        if (closed || owner() == null || extension == null) return;
+        if (pageAvailable) {
+            WebExtension.Action action = activeActionFor(extension.id);
+            if (action != null) {
+                action.click();
+                return;
+            }
+        }
+        details(extension);
     }
 
     void showActions() {
@@ -527,6 +635,26 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
 
     @Override public GeckoResult<GeckoSession> onOpenPopup(WebExtension extension, WebExtension.Action action) {
         return openPopup(extension);
+    }
+
+    static boolean isOwnOptionsPage(String baseUrl, String optionsUrl) {
+        if (baseUrl == null || optionsUrl == null) return false;
+        Uri base = Uri.parse(baseUrl), page = Uri.parse(optionsUrl);
+        return "moz-extension".equalsIgnoreCase(base.getScheme())
+            && "moz-extension".equalsIgnoreCase(page.getScheme())
+            && base.getHost() != null && base.getHost().equalsIgnoreCase(page.getHost())
+            && page.getUserInfo() == null && page.getPort() == -1;
+    }
+
+    private void openOptionsPage(WebExtension extension) {
+        if (owner() == null || extension == null || !extension.metaData.enabled
+            || !isOwnOptionsPage(extension.metaData.baseUrl, extension.metaData.optionsPageUrl)) {
+            notifyUser("Configurações indisponíveis para esta extensão");
+            return;
+        }
+        GeckoResult<GeckoSession> result = openPopup(extension);
+        if (result != null) result.accept(session -> session.loadUri(extension.metaData.optionsPageUrl),
+            error -> notifyUser("Não foi possível abrir as configurações da extensão"));
     }
 
     private GeckoResult<GeckoSession> openPopup(WebExtension extension) {

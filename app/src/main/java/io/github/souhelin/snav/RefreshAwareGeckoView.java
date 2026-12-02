@@ -23,7 +23,7 @@ public final class RefreshAwareGeckoView extends GeckoView implements NestedScro
     private final int[] consumed = new int[2];
     private long gestureSerial;
     private float downX, downY, sentDistance;
-    private boolean waitingForGecko, movedBeforeDecision, refreshEligible, blocked;
+    private boolean waitingForGecko, movedBeforeDecision, refreshEligible, toolbarScrollEligible, blocked;
     private String gesturePage, refreshConfirmedPage;
     private Supplier<String> eligiblePage = () -> null;
 
@@ -37,6 +37,8 @@ public final class RefreshAwareGeckoView extends GeckoView implements NestedScro
     }
 
     void setEligiblePage(Supplier<String> supplier) { eligiblePage = supplier; }
+    boolean isWaitingForGeckoTouchResult() { return waitingForGecko; }
+    boolean canScrollToolbar() { return !waitingForGecko && toolbarScrollEligible && !shouldPinOnScreen(); }
     String consumeConfirmedRefresh() {
         String confirmed = refreshConfirmedPage;
         refreshConfirmedPage = null;
@@ -52,21 +54,23 @@ public final class RefreshAwareGeckoView extends GeckoView implements NestedScro
                 final long serial = ++gestureSerial;
                 downX = event.getX(); downY = event.getY();
                 waitingForGecko = true; movedBeforeDecision = false;
-                refreshEligible = false; blocked = false; refreshConfirmedPage = null; sentDistance = 0;
+                refreshEligible = false; toolbarScrollEligible = false; blocked = false;
+                refreshConfirmedPage = null; sentDistance = 0;
                 gesturePage = eligiblePage.get();
                 gesture.begin(downX, downY, event.getEventTime(), gesturePage != null);
                 // DOWN goes through Gecko's detailed API, never through both APIs.
                 super.onTouchEventForDetailResult(event).accept(detail -> {
                     if (serial != gestureSerial) return;
                     waitingForGecko = false;
-                    refreshEligible = !movedBeforeDecision && detail != null
-                        && (detail.handledResult() == PanZoomController.INPUT_RESULT_HANDLED
-                            || detail.handledResult() == PanZoomController.INPUT_RESULT_UNHANDLED)
-                        && (detail.scrollableDirections() & PanZoomController.SCROLLABLE_FLAG_TOP) == 0
-                        && (detail.overscrollDirections() & PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0;
+                    toolbarScrollEligible = permitsToolbarScroll(detail);
+                    refreshEligible = !movedBeforeDecision && permitsRefresh(detail);
                     if (refreshEligible) startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL, ViewCompat.TYPE_TOUCH);
                 }, error -> {
-                    if (serial == gestureSerial) { waitingForGecko = false; refreshEligible = false; }
+                    if (serial == gestureSerial) {
+                        waitingForGecko = false;
+                        refreshEligible = false;
+                        toolbarScrollEligible = false;
+                    }
                 });
                 return true;
             case MotionEvent.ACTION_MOVE:
@@ -91,19 +95,35 @@ public final class RefreshAwareGeckoView extends GeckoView implements NestedScro
                     // The Compose parent decides on release, even for zero velocity.
                     dispatchNestedPreFling(0, 0);
                 } else cancelNestedPull();
-                gestureSerial++; waitingForGecko = false; refreshEligible = false;
+                gestureSerial++; waitingForGecko = false; refreshEligible = false; toolbarScrollEligible = false;
                 stopNestedScroll(ViewCompat.TYPE_TOUCH);
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
             case MotionEvent.ACTION_CANCEL:
                 gesture.cancel(); cancelNestedPull(); blocked = true;
-                gestureSerial++; waitingForGecko = false; refreshEligible = false;
+                gestureSerial++; waitingForGecko = false; refreshEligible = false; toolbarScrollEligible = false;
                 stopNestedScroll(ViewCompat.TYPE_TOUCH);
                 break;
             default:
                 break;
         }
         return super.onTouchEvent(event);
+    }
+
+    static boolean permitsToolbarScroll(PanZoomController.InputResultDetail detail) {
+        return detail != null && detail.handledResult() == PanZoomController.INPUT_RESULT_HANDLED
+            && (detail.scrollableDirections()
+                & (PanZoomController.SCROLLABLE_FLAG_TOP | PanZoomController.SCROLLABLE_FLAG_BOTTOM)) != 0;
+    }
+
+    static boolean permitsRefresh(PanZoomController.InputResultDetail detail) {
+        // GeckoView only documents direction flags for HANDLED. In tests,
+        // both a short ordinary page and a short page with touch-action:none
+        // returned UNHANDLED with the same flags; accepting it can steal a
+        // website gesture. Fail closed until Gecko can distinguish them.
+        return detail != null && detail.handledResult() == PanZoomController.INPUT_RESULT_HANDLED
+            && (detail.scrollableDirections() & PanZoomController.SCROLLABLE_FLAG_TOP) == 0
+            && (detail.overscrollDirections() & PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0;
     }
 
     private void updateNestedPull(float distance) {
