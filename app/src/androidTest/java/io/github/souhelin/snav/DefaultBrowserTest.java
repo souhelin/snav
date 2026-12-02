@@ -52,6 +52,20 @@ public class DefaultBrowserTest {
         return new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setClass(context, MainActivity.class);
     }
 
+    private void deliverNewIntent(MainActivity activity, String url) {
+        // ActivityScenario tracks lifecycle events by its original launch intent. The app
+        // correctly calls setIntent() in onNewIntent, so restore the test harness's filter
+        // after verifying that behavior; otherwise Scenario ignores recreate/finish events.
+        Intent original = activity.getIntent();
+        Intent incoming = link(url);
+        try {
+            activity.onNewIntent(incoming);
+            assertSame(incoming, activity.getIntent());
+        } finally {
+            activity.setIntent(original);
+        }
+    }
+
     private static Object field(Object instance, String name) {
         try {
             Field field = instance.getClass().getDeclaredField(name);
@@ -109,7 +123,7 @@ public class DefaultBrowserTest {
                 assertEquals(1, tabs(activity).size());
                 assertEquals("https://example.com/first", field(tabs(activity).get(0), "url"));
                 assertEquals(View.VISIBLE, activity.findViewById(R.id.tela2).getVisibility());
-                activity.onNewIntent(link("https://example.org/second"));
+                deliverNewIntent(activity, "https://example.org/second");
                 assertEquals(2, tabs(activity).size());
                 assertEquals("https://example.org/second", field(tabs(activity).get(1), "url"));
             });
@@ -121,7 +135,7 @@ public class DefaultBrowserTest {
     @Test public void initialBlankCallbackDoesNotOverwriteExternalNavigation() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
-                activity.onNewIntent(link("https://example.com/requested"));
+                deliverNewIntent(activity, "https://example.com/requested");
                 GeckoEngineController engine = (GeckoEngineController) field(activity, "geckoEngine");
                 org.mozilla.geckoview.GeckoSession session = engine.getSession();
                 session.getNavigationDelegate().onLocationChange(
@@ -141,7 +155,7 @@ public class DefaultBrowserTest {
     @Test public void pendingExternalLinkIsSavedBeforeGeckoReportsItsLocation() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
-                activity.onNewIntent(link("https://example.com/requested"));
+                deliverNewIntent(activity, "https://example.com/requested");
                 GeckoEngineController engine = (GeckoEngineController) field(activity, "geckoEngine");
                 org.mozilla.geckoview.GeckoSession session = engine.getSession();
                 session.getNavigationDelegate().onLocationChange(
@@ -217,7 +231,7 @@ public class DefaultBrowserTest {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(link("file:///etc/passwd"))) {
             scenario.onActivity(activity -> {
                 assertBlankTab(tabs(activity).get(0));
-                activity.onNewIntent(link("https://user@example.com/"));
+                deliverNewIntent(activity, "https://user@example.com/");
                 assertBlankTab(tabs(activity).get(0));
                 assertNull(field(activity, "externalReturnSession"));
             });
