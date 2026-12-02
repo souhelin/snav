@@ -51,6 +51,12 @@ A instalação de uma extensão não garante compatibilidade. A integração com
 
 Consulte [extensões no GeckoView](docs/EXTENSOES_GECKOVIEW.md) para conhecer os detalhes, limites e orientações de desenvolvimento.
 
+## Navegador padrão
+
+Em **Ferramentas > Navegador padrão**, toque em **Definir navegador padrão** e confirme a escolha no Android. No Android 8 e 9, a opção abre as configurações de aplicativos padrão do sistema. A escolha pode ser alterada a qualquer momento; o estado exibido é atualizado ao voltar ao Snav.
+
+Links web recebidos de outros aplicativos abrem no Snav quando ele for escolhido pelo Android. Uma aba vazia é reutilizada; caso contrário, o link abre em uma nova aba quando houver espaço. Ao atingir o limite de 12 abas, o link é aberto na aba atual. Endereços HTTP continuam bloqueados: o Snav pergunta se deve tentar a versão HTTPS. Ao voltar de um link externo, o Snav percorre o histórico da página e, ao chegar ao início, fecha a Activity para retornar ao aplicativo anterior. O Android pode direcionar links de determinados sites diretamente para seus respectivos aplicativos, de acordo com as configurações de links do dispositivo.
+
 ## Privacidade e segurança
 
 O Snav usa as configurações de proteção contra rastreamento do GeckoView e o isolamento dinâmico de cookies de terceiros. A navegação por HTTP é bloqueada; quando possível, o aplicativo tenta acessar a versão HTTPS do endereço. Erros de certificado não são ignorados.

@@ -2,6 +2,12 @@
 
 Este arquivo registra mudanças confirmadas no repositório em ordem cronológica decrescente. Itens de especificação histórica permanecem identificados separadamente dos recursos implementados.
 
+## Não lançado — Navegador padrão
+
+- Registro de links HTTP e HTTPS e tratamento de intents externos na abertura e em Activity existente, com abas preservadas e confirmação antes de tentar HTTPS para links HTTP.
+- Opção em **Ferramentas > Navegador padrão** para solicitar a escolha no Android ou abrir as configurações de aplicativos padrão, com estado consultado no sistema.
+- O seletor de outro navegador exclui a própria Activity do Snav. Adicionados testes instrumentados para intents, retomada e confirmação HTTP; a execução em dispositivo/CI continua necessária.
+
 ## 2026-12-01 — Redesenho em Material Design 3 Tradicional, barra dinâmica fluida, vídeo em tela cheia/PiP, tela dedicada de pesquisa e remoção do Unsplash
 
 ### Adicionado
