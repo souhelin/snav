@@ -12,6 +12,7 @@ import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
 import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoSessionSettings;
 import org.mozilla.geckoview.GeckoView;
 import org.mozilla.geckoview.MediaSession;
 import org.mozilla.geckoview.StorageController;
@@ -606,6 +607,20 @@ public final class GeckoEngineController {
         return fresh;
     }
 
+    /** Configure only the selected session; callers reload after changing an existing page. */
+    public void setDesktopMode(boolean desktop) {
+        ensureOpen();
+        applyDesktopMode(session, desktop);
+    }
+
+    static void applyDesktopMode(GeckoSession targetSession, boolean desktop) {
+        GeckoSessionSettings settings = targetSession.getSettings();
+        settings.setUserAgentMode(desktop ? GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            : GeckoSessionSettings.USER_AGENT_MODE_MOBILE);
+        settings.setViewportMode(desktop ? GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            : GeckoSessionSettings.VIEWPORT_MODE_MOBILE);
+    }
+
     public GeckoSession getSession() { ensureOpen(); return session; }
     public GeckoSession.SessionState getSessionState() {
         ensureOpen();
@@ -757,6 +772,7 @@ public final class GeckoEngineController {
     public void exitFullScreen() { ensureOpen(); session.exitFullScreen(); }
     public boolean isMediaPlaying() { return mediaPlaying; }
     public void reload() { ensureOpen(); session.reload(); }
+    public void reloadBypassingCache() { ensureOpen(); session.reload(GeckoSession.LOAD_FLAGS_BYPASS_CACHE); }
     public void stop() {
         ensureOpen();
         TabSessionState state = sessions.get(session);

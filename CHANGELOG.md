@@ -2,6 +2,10 @@
 
 Este arquivo registra mudanças confirmadas no repositório em ordem cronológica decrescente. Itens de especificação histórica permanecem identificados separadamente dos recursos implementados.
 
+## Não lançado — Site de computador
+
+- Opção no menu de navegação para alternar o user agent e o viewport do Gecko entre computador e celular, com recarregamento e preferência independente por aba.
+
 ## Não lançado — Navegador padrão
 
 - Registro de links HTTP e HTTPS e tratamento de intents externos na abertura e em Activity existente, com abas preservadas e confirmação antes de tentar HTTPS para links HTTP.

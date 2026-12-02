@@ -219,7 +219,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			if (tabBundles != null) {
 				for (Bundle item : tabBundles) {
 					GeckoSession.SessionState state = Build.VERSION.SDK_INT >= 33 ? item.getParcelable("state", GeckoSession.SessionState.class) : (GeckoSession.SessionState) item.getParcelable("state");
-					browserTabs.add(new BrowserTab(item.getString("title"), item.getString("url"), state));
+					BrowserTab tab = new BrowserTab(item.getString("title"), item.getString("url"), state);
+                    tab.desktopMode = item.getBoolean("desktop_mode", false);
+                    browserTabs.add(tab);
 				}
 				if (!browserTabs.isEmpty()) activeBrowserTab = Math.max(0, Math.min(_savedInstanceState.getInt(STATE_ACTIVE_TAB, 0), browserTabs.size() - 1));
 			}
@@ -337,6 +339,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		GeckoSession geckoSession;
 		Bitmap thumbnail;
 		boolean readerable;
+        boolean desktopMode;
 		BrowserTab(String title, String url, GeckoSession.SessionState state) {
 			this.title = title;
 			this.url = url;
@@ -1392,6 +1395,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					Bundle item = new Bundle();
 					item.putString("title", tab.title);
 					item.putString("url", tab.url);
+                    item.putBoolean("desktop_mode", tab.desktopMode);
 					if (tab.state != null) item.putParcelable("state", tab.state);
 					tabBundles.add(item);
 				}
@@ -3079,8 +3083,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 String url = item.optString("url", "");
                 if (!url.isEmpty() && !url.equals("about:blank")
                     && !url.startsWith("https://")) continue;
-                browserTabs.add(new BrowserTab(item.optString("title", "Nova aba"),
-                    url.isEmpty() ? null : url, null));
+                BrowserTab tab = new BrowserTab(item.optString("title", "Nova aba"),
+                    url.isEmpty() ? null : url, null);
+                tab.desktopMode = item.optBoolean("desktop_mode", false);
+                browserTabs.add(tab);
             }
             if (!browserTabs.isEmpty()) activeBrowserTab = Math.max(0,
                 Math.min(Dados.getInt("browser_active_tab_v1", 0), browserTabs.size() - 1));
@@ -3098,6 +3104,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             try {
                 item.put("title", tab.title == null ? "Nova aba" : tab.title);
                 item.put("url", tab.url == null ? "" : tab.url);
+                item.put("desktop_mode", tab.desktopMode);
                 saved.put(item);
             } catch (JSONException ignored) {}
         }
@@ -3280,6 +3287,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             newlyCreatedSession = true;
         }
         geckoEngine.selectSession(target.geckoSession);
+        geckoEngine.setDesktopMode(target.desktopMode);
         if (geckoPrompts != null) geckoPrompts.setActiveSession(target.geckoSession);
         if (extensionManager != null) extensionManager.setActiveSession(target.geckoSession);
 
@@ -3352,6 +3360,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             only.state = null;
             only.thumbnail = null;
             only.readerable = false;
+            only.desktopMode = false;
             currentPageTitle = null;
             activeBrowserTab = 0;
             if (geckoEngine != null) {
@@ -3546,6 +3555,54 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     sheet.dismiss();
                     if (hasPageForActions()) showReaderOptionsBottomSheet();
                 });
+            addMenuCardDivider(pageCard, dividerColor);
+
+            final BrowserTab currentTab = browserTabs.isEmpty() ? null : browserTabs.get(activeBrowserTab);
+            final GeckoSession currentSession = geckoEngine == null ? null : geckoEngine.getSession();
+            LinearLayout desktopRow = new LinearLayout(this);
+            desktopRow.setOrientation(LinearLayout.HORIZONTAL);
+            desktopRow.setGravity(Gravity.CENTER_VERTICAL);
+            desktopRow.setMinimumHeight(dp(52));
+            desktopRow.setPadding(dp(16), dp(2), dp(16), dp(2));
+            ImageView desktopIcon = new ImageView(this);
+            desktopIcon.setImageResource(R.drawable.ms_desktop_windows);
+            desktopIcon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+            desktopIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            desktopRow.addView(desktopIcon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            MaterialSwitch desktopSwitch = new MaterialSwitch(this);
+            desktopSwitch.setText("Site de computador");
+            desktopSwitch.setTextSize(15);
+            desktopSwitch.setTextColor(onSurfaceColor);
+            desktopSwitch.setMinHeight(dp(48));
+            desktopSwitch.setChecked(currentTab != null && currentTab.desktopMode);
+            desktopSwitch.setEnabled(pageAvailable && currentTab != null && currentSession != null);
+            if (!desktopSwitch.isEnabled()) {
+                desktopRow.setAlpha(0.38f);
+                desktopSwitch.setContentDescription("Site de computador. Abra uma página para usar esta ação");
+            }
+            LinearLayout.LayoutParams desktopParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            desktopParams.setMarginStart(dp(16));
+            desktopRow.addView(desktopSwitch, desktopParams);
+            pageCard.addView(desktopRow, new LinearLayout.LayoutParams(-1, -2));
+            desktopSwitch.setOnCheckedChangeListener((button, checked) -> {
+                if (!hasPageForActions() || geckoEngine == null || currentUrl == null
+                    || currentSession != geckoEngine.getSession() || browserTabs.isEmpty()
+                    || activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()
+                    || currentTab != browserTabs.get(activeBrowserTab)
+                    || !currentUrl.equals(geckoEngine.getCurrentUri())) {
+                    // Ignore a stale menu instead of changing the wrong tab or page.
+                    button.setOnCheckedChangeListener(null);
+                    button.setChecked(currentTab != null && currentTab.desktopMode);
+                    sheet.dismiss();
+                    return;
+                }
+                currentTab.desktopMode = checked;
+                geckoEngine.setDesktopMode(checked);
+                persistBrowserTabs();
+                sheet.dismiss();
+                // Fetch the version for the new user agent even when a site omits Vary.
+                geckoEngine.reloadBypassingCache();
+            });
             addMenuCardDivider(pageCard, dividerColor);
 
             final int enabledExtCount = extensionManager == null ? 0 : extensionManager.enabledCount();
@@ -7603,6 +7660,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         updateBrowserActivity();
         if (browserTabs.isEmpty()) browserTabs.add(new BrowserTab("Nova aba", pendingRestoreUri, null));
         browserTabs.get(activeBrowserTab).geckoSession = geckoEngine.getSession();
+        // Apply the restored mode before Gecko restores or loads the selected tab.
+        geckoEngine.setDesktopMode(browserTabs.get(activeBrowserTab).desktopMode);
         persistBrowserTabs();
         updateTabCounter();
         if (pendingSessionState != null) {
