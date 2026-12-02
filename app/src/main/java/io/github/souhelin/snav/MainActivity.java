@@ -3416,12 +3416,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         addMenuQuickTile(quickTiles, R.drawable.ms_history, "Histórico", "Abrir histórico",
             cardSurfaceColor, onSurfaceColor, onSurfaceVariantColor, rippleColor, true, () -> {
                 sheet.dismiss();
-                showBrowserLibraryBottomSheet(true);
+                showHistoryScreen();
             });
         addMenuQuickTile(quickTiles, R.drawable.ms_bookmark, "Favoritos", "Abrir favoritos",
             cardSurfaceColor, onSurfaceColor, onSurfaceVariantColor, rippleColor, true, () -> {
                 sheet.dismiss();
-                showBrowserLibraryBottomSheet(false);
+                showBookmarksScreen();
             });
         addMenuQuickTile(quickTiles, R.drawable.ms_download, "Downloads", "Abrir downloads",
             cardSurfaceColor, onSurfaceColor, onSurfaceVariantColor, rippleColor, true, () -> {
@@ -4308,8 +4308,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         row.setOnClickListener(v -> action.run());
 
         ImageView icon = new ImageView(this);
-        icon.setImageResource(iconRes);
-        icon.setImageTintList(ColorStateList.valueOf(iconColor));
+        if (iconRes != 0) {
+            icon.setImageResource(iconRes);
+            icon.setImageTintList(ColorStateList.valueOf(iconColor));
+        } else {
+            icon.setImageDrawable(null);
+        }
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
 
@@ -4501,6 +4505,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         });
     }
 
+    private Runnable activeBookmarksRefreshCallback;
+
     private String historyDateLabel(long timestamp) {
         Calendar target = Calendar.getInstance(); target.setTimeInMillis(timestamp);
         Calendar today = Calendar.getInstance();
@@ -4509,127 +4515,1084 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         today.add(Calendar.DAY_OF_YEAR, -1);
         if (target.get(Calendar.YEAR) == today.get(Calendar.YEAR)
             && target.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR)) return "Ontem";
-        return new SimpleDateFormat("EEEE, dd 'de' MMMM", Locale.getDefault()).format(new Date(timestamp));
+        String formatted = new SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale.getDefault())
+            .format(new Date(timestamp));
+        return formatted;
     }
 
     private void showBrowserLibraryBottomSheet(final boolean historyMode) {
-        final BrowserPanel sheet = new BrowserPanel("Biblioteca");
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22), dp(18), dp(22), dp(24));
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        TextView favorites = new TextView(this);
-        favorites.setText("Favoritos");
-        TextView history = new TextView(this);
-        history.setText("Histórico");
-        for (TextView tab : new TextView[] { favorites, history }) {
-            tab.setTextSize(14);
-            tab.setTextColor(themeColor(com.google.android.material.R.attr.colorSecondary, R.color.snav_primary));
-            tab.setGravity(Gravity.CENTER);
-            tab.setPadding(dp(12), dp(14), dp(12), dp(14));
-            actions.addView(tab, new LinearLayout.LayoutParams(0, dp(48), 1));
+        if (historyMode) {
+            showHistoryScreen();
+        } else {
+            showBookmarksScreen();
         }
-        root.addView(actions);
-        final LinearLayout entries = new LinearLayout(this);
-        entries.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
-        LinearLayout libraryContent = new LinearLayout(this);
-        libraryContent.setOrientation(LinearLayout.VERTICAL);
-        libraryContent.addView(entries);
-        scroll.addView(libraryContent, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        final Runnable[] render = new Runnable[1];
-        final boolean[] showingHistory = new boolean[] { historyMode };
-        render[0] = new Runnable() {
-            @Override public void run() {
-                entries.removeAllViews();
-                List<BrowserLibraryStore.Entry> data = showingHistory[0]
-                    ? browserLibraryStore.getHistory() : browserLibraryStore.getBookmarks();
-                if (data.isEmpty()) {
-                    TextView empty = new TextView(MainActivity.this);
-                    empty.setText(showingHistory[0] ? "Seu histórico está vazio" : "Nenhum favorito salvo");
-                    empty.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-                    empty.setPadding(0, dp(22), 0, dp(22));
-                    entries.addView(empty);
+    }
+
+    static List<BrowserLibraryStore.Entry> sortBookmarks(
+            List<BrowserLibraryStore.Entry> source, String sortMode) {
+        if (source == null || source.isEmpty()) return Collections.emptyList();
+        final String mode = sortMode == null ? "recent" : sortMode;
+        final List<Integer> order = new ArrayList<>(source.size());
+        for (int i = 0; i < source.size(); i++) order.add(i);
+        final Collator collator = Collator.getInstance(Locale.getDefault());
+        collator.setStrength(Collator.PRIMARY);
+        Collections.sort(order, (idxA, idxB) -> {
+            BrowserLibraryStore.Entry a = source.get(idxA);
+            BrowserLibraryStore.Entry b = source.get(idxB);
+            if ("oldest".equals(mode)) {
+                int cmp = Long.compare(a.visitedAt, b.visitedAt);
+                return cmp != 0 ? cmp : Integer.compare(idxA, idxB);
+            }
+            if ("az".equals(mode)) {
+                String ta = (a.title == null || a.title.trim().isEmpty()) ? a.url : a.title.trim();
+                String tb = (b.title == null || b.title.trim().isEmpty()) ? b.url : b.title.trim();
+                int cmp = collator.compare(ta, tb);
+                return cmp != 0 ? cmp : Integer.compare(idxA, idxB);
+            }
+            if ("za".equals(mode)) {
+                String ta = (a.title == null || a.title.trim().isEmpty()) ? a.url : a.title.trim();
+                String tb = (b.title == null || b.title.trim().isEmpty()) ? b.url : b.title.trim();
+                int cmp = collator.compare(tb, ta);
+                return cmp != 0 ? cmp : Integer.compare(idxA, idxB);
+            }
+            int cmp = Long.compare(b.visitedAt, a.visitedAt);
+            return cmp != 0 ? cmp : Integer.compare(idxB, idxA);
+        });
+        List<BrowserLibraryStore.Entry> sorted = new ArrayList<>(source.size());
+        for (int idx : order) sorted.add(source.get(idx));
+        return sorted;
+    }
+
+    private static String bookmarkSortLabel(String mode) {
+        if ("oldest".equals(mode)) return "Mais antigos";
+        if ("az".equals(mode)) return "De A a Z";
+        if ("za".equals(mode)) return "De Z a A";
+        return "Mais recentes";
+    }
+
+    private void showBookmarksScreen() {
+        if (isFinishing() || isDestroyed() || browserLibraryStore == null) return;
+
+        final int surfaceColor = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+        final int surfaceVariantColor = themeColor(com.google.android.material.R.attr.colorSurfaceVariant, R.color.snav_outline);
+        final int onSurfaceColor = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+        final int onSurfaceVariantColor = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        final int outlineVariantColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline);
+        final int primaryColor = themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_primary);
+        final int primaryContainerColor = themeColor(com.google.android.material.R.attr.colorPrimaryContainer, R.color.snav_switch_primary_container);
+        final int onPrimaryContainerColor = themeColor(com.google.android.material.R.attr.colorOnPrimaryContainer, R.color.snav_on_surface);
+        final int cardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.30f);
+        final int menuCardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.42f);
+        final int inactiveStrokeColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 148);
+        final int dividerColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 108);
+        final int rippleColor = themeColor(android.R.attr.colorControlHighlight, R.color.colorControlHighlight);
+
+        final BrowserPanel sheet = new BrowserPanel("Favoritos");
+
+        LinearLayout toolbarActions = new LinearLayout(this);
+        toolbarActions.setOrientation(LinearLayout.HORIZONTAL);
+        toolbarActions.setGravity(Gravity.CENTER_VERTICAL);
+
+        final ImageButton searchBtn = createTabsIconButton(
+            R.drawable.ms_search, "Pesquisar nos favoritos", onSurfaceColor, rippleColor);
+        final ImageButton sortBtn = createTabsIconButton(
+            R.drawable.ms_sort, "Ordenar favoritos", onSurfaceColor, rippleColor);
+        final ImageButton moreBtn = createTabsIconButton(
+            R.drawable.ms_more_vert, "Mais opções de favoritos", onSurfaceColor, rippleColor);
+
+        toolbarActions.addView(searchBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        toolbarActions.addView(sortBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        toolbarActions.addView(moreBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        androidx.appcompat.widget.Toolbar.LayoutParams actionsParams =
+            new androidx.appcompat.widget.Toolbar.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.END | Gravity.CENTER_VERTICAL);
+        actionsParams.setMarginEnd(dp(4));
+        sheet.toolbar.addView(toolbarActions, actionsParams);
+
+        final boolean[] searchMode = new boolean[]{false};
+        final String[] sortMode = new String[]{
+            Dados == null ? "recent" : Dados.getString("bookmarks_sort_mode", "recent")
+        };
+
+        final FrameLayout panelRoot = new FrameLayout(this);
+        final LinearLayout mainColumn = new LinearLayout(this);
+        mainColumn.setOrientation(LinearLayout.VERTICAL);
+        panelRoot.addView(mainColumn, new FrameLayout.LayoutParams(-1, -1));
+
+        final LinearLayout searchBarWrap = new LinearLayout(this);
+        searchBarWrap.setOrientation(LinearLayout.VERTICAL);
+        searchBarWrap.setPadding(dp(16), dp(10), dp(16), dp(8));
+        searchBarWrap.setVisibility(View.GONE);
+
+        MaterialCardView searchCard = new MaterialCardView(this);
+        searchCard.setRadius(dp(28));
+        searchCard.setCardElevation(0f);
+        searchCard.setMaxCardElevation(0f);
+        searchCard.setStrokeWidth(Math.max(1, dp(1)));
+        searchCard.setStrokeColor(inactiveStrokeColor);
+        searchCard.setCardBackgroundColor(cardSurfaceColor);
+
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setMinimumHeight(dp(52));
+        searchRow.setPadding(dp(4), 0, dp(4), 0);
+
+        final ImageButton searchBackBtn = createTabsIconButton(
+            R.drawable.ms_arrow_back, "Sair da pesquisa nos favoritos", onSurfaceColor, rippleColor);
+        searchRow.addView(searchBackBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        final EditText searchInput = new EditText(this);
+        searchInput.setHint("Pesquisar nos favoritos");
+        searchInput.setHintTextColor(onSurfaceVariantColor);
+        searchInput.setTextColor(onSurfaceColor);
+        searchInput.setTextSize(16);
+        searchInput.setSingleLine(true);
+        searchInput.setBackground(null);
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchInput.setPadding(dp(4), 0, dp(4), 0);
+        searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, dp(48), 1f));
+
+        final ImageButton clearSearchBtn = createTabsIconButton(
+            R.drawable.ms_close, "Limpar pesquisa", onSurfaceVariantColor, rippleColor);
+        clearSearchBtn.setVisibility(View.GONE);
+        searchRow.addView(clearSearchBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        searchCard.addView(searchRow, new FrameLayout.LayoutParams(-1, -2));
+        searchBarWrap.addView(searchCard, new LinearLayout.LayoutParams(-1, -2));
+        mainColumn.addView(searchBarWrap, new LinearLayout.LayoutParams(-1, -2));
+
+        final NestedScrollView scroll = new NestedScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(dp(16), dp(8), dp(16), dp(28));
+
+        final LinearLayout contentColumn = new LinearLayout(this);
+        contentColumn.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(contentColumn, new FrameLayout.LayoutParams(-1, -2));
+        mainColumn.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        final FrameLayout menuOverlay = new FrameLayout(this);
+        menuOverlay.setVisibility(View.GONE);
+        menuOverlay.setClickable(true);
+        menuOverlay.setFocusable(true);
+        menuOverlay.setOnClickListener(v -> menuOverlay.setVisibility(View.GONE));
+
+        final MaterialCardView menuCard = new MaterialCardView(this);
+        menuCard.setRadius(dp(18));
+        menuCard.setCardElevation(dp(6));
+        menuCard.setMaxCardElevation(dp(8));
+        menuCard.setStrokeWidth(Math.max(1, dp(1)));
+        menuCard.setStrokeColor(inactiveStrokeColor);
+        menuCard.setCardBackgroundColor(menuCardSurfaceColor);
+        menuCard.setClickable(true);
+
+        final LinearLayout menuList = new LinearLayout(this);
+        menuList.setOrientation(LinearLayout.VERTICAL);
+        menuList.setMinimumWidth(dp(236));
+        menuList.setPadding(0, dp(6), 0, dp(6));
+        menuCard.addView(menuList, new FrameLayout.LayoutParams(-1, -2));
+
+        FrameLayout.LayoutParams menuCardParams =
+            new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        menuCardParams.setMarginEnd(dp(12));
+        menuCardParams.topMargin = dp(4);
+        menuOverlay.addView(menuCard, menuCardParams);
+        panelRoot.addView(menuOverlay, new FrameLayout.LayoutParams(-1, -1));
+
+        final Runnable hideKeyboard = () -> {
+            searchInput.clearFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        };
+
+        final Runnable[] renderHolder = new Runnable[1];
+        final Runnable renderBookmarks = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            contentColumn.removeAllViews();
+
+            List<BrowserLibraryStore.Entry> rawBookmarks = browserLibraryStore.getBookmarks();
+            String rawQuery = searchInput.getText() == null ? "" : searchInput.getText().toString();
+            clearSearchBtn.setVisibility(searchMode[0] && !rawQuery.isEmpty() ? View.VISIBLE : View.GONE);
+
+            boolean hasBookmarks = !rawBookmarks.isEmpty();
+            searchBtn.setEnabled(hasBookmarks);
+            searchBtn.setAlpha(hasBookmarks ? 1f : 0.45f);
+
+            List<BrowserLibraryStore.Entry> sorted = sortBookmarks(rawBookmarks, sortMode[0]);
+            String query = searchMode[0] ? rawQuery.trim().toLowerCase(Locale.ROOT) : "";
+            List<BrowserLibraryStore.Entry> filtered = new ArrayList<>();
+            for (BrowserLibraryStore.Entry entry : sorted) {
+                if (query.isEmpty() || matchesEntry(entry, query)) {
+                    filtered.add(entry);
                 }
-                String lastHistoryGroup = null;
-                for (final BrowserLibraryStore.Entry item : data) {
-                    if (showingHistory[0]) {
-                        String group = new SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(new Date(item.visitedAt));
-                        if (!group.equals(lastHistoryGroup)) {
-                            TextView groupHeading = new TextView(MainActivity.this);
-                            groupHeading.setText(historyDateLabel(item.visitedAt));
-                            groupHeading.setTextColor(themeColor(com.google.android.material.R.attr.colorSecondary, R.color.snav_primary));
-                            groupHeading.setTextSize(13);
-                            groupHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                            groupHeading.setPadding(dp(8), dp(16), dp(8), dp(6));
-                            entries.addView(groupHeading);
-                            lastHistoryGroup = group;
+            }
+
+            if (rawBookmarks.isEmpty()) {
+                LinearLayout emptyBox = buildLibraryEmptyState(
+                    R.drawable.ms_bookmark,
+                    "Nenhum favorito salvo",
+                    "Salve páginas HTTPS pelo menu do navegador ou importe um arquivo HTML de favoritos.",
+                    primaryContainerColor, onPrimaryContainerColor, onSurfaceColor, onSurfaceVariantColor);
+
+                String activeUrl = (geckoEngine != null && hasUsablePage()) ? geckoEngine.getCurrentUri() : null;
+                if (activeUrl != null) {
+                    MaterialButton saveCurrentBtn = new MaterialButton(
+                        this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+                    saveCurrentBtn.setAllCaps(false);
+                    saveCurrentBtn.setText("Salvar página atual");
+                    saveCurrentBtn.setTextSize(14);
+                    saveCurrentBtn.setMinHeight(dp(48));
+                    saveCurrentBtn.setCornerRadius(dp(24));
+                    saveCurrentBtn.setStrokeWidth(0);
+                    saveCurrentBtn.setBackgroundTintList(ColorStateList.valueOf(primaryContainerColor));
+                    saveCurrentBtn.setTextColor(onPrimaryContainerColor);
+                    saveCurrentBtn.setIconResource(R.drawable.ms_bookmark_add);
+                    saveCurrentBtn.setIconTint(ColorStateList.valueOf(onPrimaryContainerColor));
+                    saveCurrentBtn.setIconPadding(dp(8));
+                    saveCurrentBtn.setOnClickListener(v -> {
+                        if (browserLibraryStore.addBookmark(currentPageTitle, activeUrl)) {
+                            renderHolder[0].run();
+                            showFeedback("Página salva nos favoritos", null, null);
                         }
+                    });
+                    LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-2, -2);
+                    saveParams.topMargin = dp(20);
+                    emptyBox.addView(saveCurrentBtn, saveParams);
+                }
+
+                MaterialButton importBtn = new MaterialButton(
+                    this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+                importBtn.setAllCaps(false);
+                importBtn.setText("Importar favoritos");
+                importBtn.setTextSize(14);
+                importBtn.setMinHeight(dp(48));
+                importBtn.setCornerRadius(dp(24));
+                importBtn.setStrokeWidth(Math.max(1, dp(1)));
+                importBtn.setStrokeColor(ColorStateList.valueOf(outlineVariantColor));
+                importBtn.setTextColor(primaryColor);
+                importBtn.setIconResource(R.drawable.ms_download);
+                importBtn.setIconTint(ColorStateList.valueOf(primaryColor));
+                importBtn.setIconPadding(dp(8));
+                importBtn.setOnClickListener(v -> importBookmarks());
+                LinearLayout.LayoutParams importParams = new LinearLayout.LayoutParams(-2, -2);
+                importParams.topMargin = activeUrl != null ? dp(10) : dp(20);
+                emptyBox.addView(importBtn, importParams);
+
+                contentColumn.addView(emptyBox, new LinearLayout.LayoutParams(-1, -2));
+                return;
+            }
+
+            if (filtered.isEmpty()) {
+                LinearLayout noMatchBox = buildLibraryEmptyState(
+                    R.drawable.ms_search,
+                    "Nenhum favorito encontrado",
+                    "Tente outro termo para filtrar seus favoritos salvos.",
+                    primaryContainerColor, onPrimaryContainerColor, onSurfaceColor, onSurfaceVariantColor);
+                contentColumn.addView(noMatchBox, new LinearLayout.LayoutParams(-1, -2));
+                return;
+            }
+
+            TextView summary = new TextView(this);
+            String countLabel = filtered.size() == 1 ? "1 favorito" : (filtered.size() + " favoritos");
+            summary.setText(countLabel + " · " + bookmarkSortLabel(sortMode[0]));
+            summary.setTextSize(12);
+            summary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            summary.setTextColor(onSurfaceVariantColor);
+            summary.setPadding(dp(6), dp(4), dp(6), dp(8));
+            contentColumn.addView(summary, new LinearLayout.LayoutParams(-1, -2));
+
+            MaterialCardView groupCard = createLibraryGroupCard(cardSurfaceColor, inactiveStrokeColor);
+            LinearLayout groupRows = new LinearLayout(this);
+            groupRows.setOrientation(LinearLayout.VERTICAL);
+
+            for (int i = 0; i < filtered.size(); i++) {
+                final BrowserLibraryStore.Entry item = filtered.get(i);
+                if (i > 0) addMenuCardDivider(groupRows, dividerColor);
+                String displayTitle = (item.title == null || item.title.trim().isEmpty())
+                    ? domainForAddressBar(item.url) : item.title.trim();
+
+                LinearLayout row = buildLibraryEntryRow(
+                    item, displayTitle, R.drawable.ms_bookmark, R.drawable.ms_more_vert,
+                    "Opções do favorito: " + displayTitle,
+                    surfaceColor, onSurfaceColor, onSurfaceVariantColor, outlineVariantColor, rippleColor,
+                    () -> {
+                        hideKeyboard.run();
+                        sheet.dismiss();
+                        if (geckoEngine != null) {
+                            loadUrlWithPrivacyHeaders(item.url);
+                            showScreen(2);
+                            vazio.setVisibility(View.GONE);
+                        }
+                    },
+                    () -> showLibraryEntryActionsSheet(item, false, sheet, renderHolder[0]));
+                row.setOnLongClickListener(v -> {
+                    showLibraryEntryActionsSheet(item, false, sheet, renderHolder[0]);
+                    return true;
+                });
+                groupRows.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+
+            groupCard.addView(groupRows, new FrameLayout.LayoutParams(-1, -2));
+            contentColumn.addView(groupCard, new LinearLayout.LayoutParams(-1, -2));
+        };
+        renderHolder[0] = renderBookmarks;
+        activeBookmarksRefreshCallback = renderBookmarks;
+
+        final Runnable enterSearchMode = () -> {
+            if (browserLibraryStore.getBookmarks().isEmpty()) return;
+            menuOverlay.setVisibility(View.GONE);
+            searchMode[0] = true;
+            sheet.toolbar.setVisibility(View.GONE);
+            searchBarWrap.setVisibility(View.VISIBLE);
+            searchInput.setText("");
+            renderBookmarks.run();
+            searchInput.requestFocus();
+            searchInput.post(() -> {
+                if (isFinishing() || isDestroyed() || !searchMode[0]
+                    || !searchInput.isShown() || !searchInput.hasFocus()) return;
+                android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(searchInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        };
+
+        final Runnable exitSearchMode = () -> {
+            if (!searchMode[0]) return;
+            searchMode[0] = false;
+            hideKeyboard.run();
+            searchInput.setText("");
+            searchBarWrap.setVisibility(View.GONE);
+            sheet.toolbar.setVisibility(View.VISIBLE);
+            renderBookmarks.run();
+        };
+
+        searchBtn.setOnClickListener(v -> enterSearchMode.run());
+        searchBackBtn.setOnClickListener(v -> exitSearchMode.run());
+        clearSearchBtn.setOnClickListener(v -> {
+            searchInput.setText("");
+            searchInput.requestFocus();
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (searchMode[0]) renderBookmarks.run();
+            }
+        });
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                hideKeyboard.run();
+                return true;
+            }
+            return false;
+        });
+
+        sortBtn.setOnClickListener(v -> {
+            if (menuOverlay.getVisibility() == View.VISIBLE && "sort".equals(menuOverlay.getTag())) {
+                menuOverlay.setVisibility(View.GONE);
+                return;
+            }
+            menuOverlay.setTag("sort");
+            menuList.removeAllViews();
+            String[][] options = new String[][]{
+                {"recent", "Ordenar por mais recentes"},
+                {"oldest", "Ordenar por mais antigos"},
+                {"az", "Ordenar de A a Z"},
+                {"za", "Ordenar de Z a A"}
+            };
+            for (int i = 0; i < options.length; i++) {
+                final String key = options[i][0];
+                final String label = options[i][1];
+                if (i > 0) addMenuCardDivider(menuList, dividerColor);
+                boolean selected = key.equals(sortMode[0]);
+                addTabsOverflowRow(menuList,
+                    selected ? R.drawable.ms_check : 0,
+                    label,
+                    selected ? primaryColor : onSurfaceColor,
+                    primaryColor,
+                    rippleColor,
+                    () -> {
+                        menuOverlay.setVisibility(View.GONE);
+                        sortMode[0] = key;
+                        if (Dados != null) Dados.edit().putString("bookmarks_sort_mode", key).apply();
+                        renderBookmarks.run();
+                    });
+            }
+            menuOverlay.setVisibility(View.VISIBLE);
+        });
+
+        moreBtn.setOnClickListener(v -> {
+            if (menuOverlay.getVisibility() == View.VISIBLE && "more".equals(menuOverlay.getTag())) {
+                menuOverlay.setVisibility(View.GONE);
+                return;
+            }
+            menuOverlay.setTag("more");
+            menuList.removeAllViews();
+            int rowCount = 0;
+
+            String activeUrl = (geckoEngine != null && hasUsablePage()) ? geckoEngine.getCurrentUri() : null;
+            boolean alreadySaved = false;
+            if (activeUrl != null) {
+                for (BrowserLibraryStore.Entry existing : browserLibraryStore.getBookmarks()) {
+                    if (activeUrl.equals(existing.url)) {
+                        alreadySaved = true;
+                        break;
                     }
-                    LinearLayout row = new LinearLayout(MainActivity.this);
-                    row.setOrientation(LinearLayout.VERTICAL);
-                    row.setPadding(dp(8), dp(12), dp(8), dp(12));
-                    TextView name = new TextView(MainActivity.this);
-                    name.setText(item.title);
-                    name.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-                    name.setTextSize(15);
-                    name.setMaxLines(1);
-                    TextView address = new TextView(MainActivity.this);
-                    address.setText(item.url);
-                    address.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-                    address.setTextSize(12);
-                    address.setMaxLines(1);
-                    row.addView(name);
-                    row.addView(address);
-                    row.setBackgroundResource(android.R.drawable.list_selector_background);
-                    row.setClickable(true);
-                    row.setOnClickListener(new View.OnClickListener() {
-                        @Override public void onClick(View view) {
-                            sheet.dismiss();
-                            if (geckoEngine != null) { loadUrlWithPrivacyHeaders(item.url); showScreen(2); vazio.setVisibility(View.GONE); }
-                        }
-                    });
-                    row.setOnLongClickListener(new View.OnLongClickListener() {
-                        @Override public boolean onLongClick(View view) {
-                            boolean removed = showingHistory[0] ? browserLibraryStore.removeHistory(item.url) : browserLibraryStore.removeBookmark(item.url);
-                            if (removed) {
-                                render[0].run();
-                                Toast.makeText(MainActivity.this, showingHistory[0] ? "Página removida do histórico" : "Favorito removido", Toast.LENGTH_SHORT).show();
-                                return true;
-                            }
-                            return false;
-                        }
-                    });
-                    entries.addView(row, new LinearLayout.LayoutParams(-1, -2));
                 }
+            }
+            if (activeUrl != null && !alreadySaved) {
+                addTabsOverflowRow(menuList, R.drawable.ms_bookmark_add, "Salvar página atual",
+                    onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
+                        menuOverlay.setVisibility(View.GONE);
+                        if (browserLibraryStore.addBookmark(currentPageTitle, activeUrl)) {
+                            renderBookmarks.run();
+                            showFeedback("Página salva nos favoritos", null, null);
+                        }
+                    });
+                rowCount++;
+            }
+
+            if (rowCount > 0) addMenuCardDivider(menuList, dividerColor);
+            addTabsOverflowRow(menuList, R.drawable.ms_download, "Importar favoritos",
+                onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
+                    menuOverlay.setVisibility(View.GONE);
+                    importBookmarks();
+                });
+            rowCount++;
+
+            if (!browserLibraryStore.getBookmarks().isEmpty()) {
+                if (rowCount > 0) addMenuCardDivider(menuList, dividerColor);
+                addTabsOverflowRow(menuList, R.drawable.ms_open_in_browser, "Exportar favoritos",
+                    onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
+                        menuOverlay.setVisibility(View.GONE);
+                        exportBookmarks();
+                    });
+            }
+            menuOverlay.setVisibility(View.VISIBLE);
+        });
+
+        sheet.toolbar.setNavigationOnClickListener(v -> {
+            if (menuOverlay.getVisibility() == View.VISIBLE) {
+                menuOverlay.setVisibility(View.GONE);
+                return;
+            }
+            if (searchMode[0]) {
+                exitSearchMode.run();
+                return;
+            }
+            hideKeyboard.run();
+            sheet.dismiss();
+        });
+        sheet.setBackHandler(() -> {
+            if (menuOverlay.getVisibility() == View.VISIBLE) {
+                menuOverlay.setVisibility(View.GONE);
+                return true;
+            }
+            if (searchMode[0]) {
+                exitSearchMode.run();
+                return true;
+            }
+            hideKeyboard.run();
+            return false;
+        });
+        sheet.setOnDismissListener(ignored -> {
+            hideKeyboard.run();
+            if (activeBookmarksRefreshCallback == renderBookmarks) {
+                activeBookmarksRefreshCallback = null;
+            }
+        });
+
+        renderBookmarks.run();
+        sheet.setContentView(panelRoot);
+        sheet.show();
+    }
+
+    private void showHistoryScreen() {
+        if (isFinishing() || isDestroyed() || browserLibraryStore == null) return;
+
+        final int surfaceColor = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+        final int surfaceVariantColor = themeColor(com.google.android.material.R.attr.colorSurfaceVariant, R.color.snav_outline);
+        final int onSurfaceColor = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+        final int onSurfaceVariantColor = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        final int outlineVariantColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline);
+        final int primaryColor = themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_primary);
+        final int primaryContainerColor = themeColor(com.google.android.material.R.attr.colorPrimaryContainer, R.color.snav_switch_primary_container);
+        final int onPrimaryContainerColor = themeColor(com.google.android.material.R.attr.colorOnPrimaryContainer, R.color.snav_on_surface);
+        final int cardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.30f);
+        final int inactiveStrokeColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 148);
+        final int dividerColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 108);
+        final int rippleColor = themeColor(android.R.attr.colorControlHighlight, R.color.colorControlHighlight);
+
+        final BrowserPanel sheet = new BrowserPanel("Histórico");
+
+        LinearLayout toolbarActions = new LinearLayout(this);
+        toolbarActions.setOrientation(LinearLayout.HORIZONTAL);
+        toolbarActions.setGravity(Gravity.CENTER_VERTICAL);
+
+        final ImageButton searchBtn = createTabsIconButton(
+            R.drawable.ms_search, "Pesquisar no histórico", onSurfaceColor, rippleColor);
+        final ImageButton clearHistoryBtn = createTabsIconButton(
+            R.drawable.ms_delete, "Limpar histórico", onSurfaceColor, rippleColor);
+
+        toolbarActions.addView(searchBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        toolbarActions.addView(clearHistoryBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        androidx.appcompat.widget.Toolbar.LayoutParams actionsParams =
+            new androidx.appcompat.widget.Toolbar.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.END | Gravity.CENTER_VERTICAL);
+        actionsParams.setMarginEnd(dp(4));
+        sheet.toolbar.addView(toolbarActions, actionsParams);
+
+        final boolean[] searchMode = new boolean[]{false};
+
+        final LinearLayout mainColumn = new LinearLayout(this);
+        mainColumn.setOrientation(LinearLayout.VERTICAL);
+
+        final LinearLayout searchBarWrap = new LinearLayout(this);
+        searchBarWrap.setOrientation(LinearLayout.VERTICAL);
+        searchBarWrap.setPadding(dp(16), dp(10), dp(16), dp(8));
+        searchBarWrap.setVisibility(View.GONE);
+
+        MaterialCardView searchCard = new MaterialCardView(this);
+        searchCard.setRadius(dp(28));
+        searchCard.setCardElevation(0f);
+        searchCard.setMaxCardElevation(0f);
+        searchCard.setStrokeWidth(Math.max(1, dp(1)));
+        searchCard.setStrokeColor(inactiveStrokeColor);
+        searchCard.setCardBackgroundColor(cardSurfaceColor);
+
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setMinimumHeight(dp(52));
+        searchRow.setPadding(dp(4), 0, dp(4), 0);
+
+        final ImageButton searchBackBtn = createTabsIconButton(
+            R.drawable.ms_arrow_back, "Sair da pesquisa no histórico", onSurfaceColor, rippleColor);
+        searchRow.addView(searchBackBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        final EditText searchInput = new EditText(this);
+        searchInput.setHint("Pesquisar no histórico");
+        searchInput.setHintTextColor(onSurfaceVariantColor);
+        searchInput.setTextColor(onSurfaceColor);
+        searchInput.setTextSize(16);
+        searchInput.setSingleLine(true);
+        searchInput.setBackground(null);
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchInput.setPadding(dp(4), 0, dp(4), 0);
+        searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, dp(48), 1f));
+
+        final ImageButton clearSearchBtn = createTabsIconButton(
+            R.drawable.ms_close, "Limpar pesquisa", onSurfaceVariantColor, rippleColor);
+        clearSearchBtn.setVisibility(View.GONE);
+        searchRow.addView(clearSearchBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        searchCard.addView(searchRow, new FrameLayout.LayoutParams(-1, -2));
+        searchBarWrap.addView(searchCard, new LinearLayout.LayoutParams(-1, -2));
+        mainColumn.addView(searchBarWrap, new LinearLayout.LayoutParams(-1, -2));
+
+        final NestedScrollView scroll = new NestedScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(dp(16), dp(8), dp(16), dp(28));
+
+        final LinearLayout contentColumn = new LinearLayout(this);
+        contentColumn.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(contentColumn, new FrameLayout.LayoutParams(-1, -2));
+        mainColumn.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        final Runnable hideKeyboard = () -> {
+            searchInput.clearFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        };
+
+        final Runnable[] renderHolder = new Runnable[1];
+        final Runnable renderHistory = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            contentColumn.removeAllViews();
+
+            List<BrowserLibraryStore.Entry> rawHistory = browserLibraryStore.getHistory();
+            String rawQuery = searchInput.getText() == null ? "" : searchInput.getText().toString();
+            clearSearchBtn.setVisibility(searchMode[0] && !rawQuery.isEmpty() ? View.VISIBLE : View.GONE);
+
+            boolean hasHistory = !rawHistory.isEmpty();
+            searchBtn.setEnabled(hasHistory);
+            searchBtn.setAlpha(hasHistory ? 1f : 0.45f);
+            clearHistoryBtn.setEnabled(hasHistory);
+            clearHistoryBtn.setAlpha(hasHistory ? 1f : 0.45f);
+
+            if (!hasHistory) {
+                LinearLayout emptyBox = buildLibraryEmptyState(
+                    R.drawable.ms_history,
+                    "Seu histórico está vazio",
+                    "As páginas HTTPS visitadas aparecerão aqui organizadas por data.",
+                    primaryContainerColor, onPrimaryContainerColor, onSurfaceColor, onSurfaceVariantColor);
+                contentColumn.addView(emptyBox, new LinearLayout.LayoutParams(-1, -2));
+                return;
+            }
+
+            String query = searchMode[0] ? rawQuery.trim().toLowerCase(Locale.ROOT) : "";
+            List<BrowserLibraryStore.Entry> filtered = new ArrayList<>();
+            for (BrowserLibraryStore.Entry entry : rawHistory) {
+                if (query.isEmpty() || matchesEntry(entry, query)) {
+                    filtered.add(entry);
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                LinearLayout noMatchBox = buildLibraryEmptyState(
+                    R.drawable.ms_search,
+                    "Nenhum registro encontrado",
+                    "Tente outro termo para filtrar seu histórico de navegação.",
+                    primaryContainerColor, onPrimaryContainerColor, onSurfaceColor, onSurfaceVariantColor);
+                contentColumn.addView(noMatchBox, new LinearLayout.LayoutParams(-1, -2));
+                return;
+            }
+
+            SimpleDateFormat groupKeyFormat = new SimpleDateFormat("yyyyMMdd", Locale.getDefault());
+            String currentGroupKey = null;
+            LinearLayout currentGroupRows = null;
+
+            for (final BrowserLibraryStore.Entry item : filtered) {
+                String dayKey = groupKeyFormat.format(new Date(item.visitedAt));
+                if (!dayKey.equals(currentGroupKey) || currentGroupRows == null) {
+                    currentGroupKey = dayKey;
+
+                    TextView dateHeader = new TextView(this);
+                    dateHeader.setText(historyDateLabel(item.visitedAt));
+                    dateHeader.setTextColor(primaryColor);
+                    dateHeader.setTextSize(13);
+                    dateHeader.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                    dateHeader.setPadding(dp(6), contentColumn.getChildCount() == 0 ? dp(4) : dp(16), dp(6), dp(8));
+                    contentColumn.addView(dateHeader, new LinearLayout.LayoutParams(-1, -2));
+
+                    MaterialCardView groupCard = createLibraryGroupCard(cardSurfaceColor, inactiveStrokeColor);
+                    currentGroupRows = new LinearLayout(this);
+                    currentGroupRows.setOrientation(LinearLayout.VERTICAL);
+                    groupCard.addView(currentGroupRows, new FrameLayout.LayoutParams(-1, -2));
+                    contentColumn.addView(groupCard, new LinearLayout.LayoutParams(-1, -2));
+                } else {
+                    addMenuCardDivider(currentGroupRows, dividerColor);
+                }
+
+                final String displayTitle = (item.title == null || item.title.trim().isEmpty())
+                    ? domainForAddressBar(item.url) : item.title.trim();
+
+                LinearLayout row = buildLibraryEntryRow(
+                    item, displayTitle, R.drawable.ms_language, R.drawable.ms_close,
+                    "Remover do histórico: " + displayTitle,
+                    surfaceColor, onSurfaceColor, onSurfaceVariantColor, outlineVariantColor, rippleColor,
+                    () -> {
+                        hideKeyboard.run();
+                        sheet.dismiss();
+                        if (geckoEngine != null) {
+                            loadUrlWithPrivacyHeaders(item.url);
+                            showScreen(2);
+                            vazio.setVisibility(View.GONE);
+                        }
+                    },
+                    () -> {
+                        if (browserLibraryStore.removeHistory(item.url)) {
+                            refreshHomeShortcuts();
+                            renderHolder[0].run();
+                            showFeedback("Página removida do histórico", null, null);
+                        }
+                    });
+                row.setOnLongClickListener(v -> {
+                    showLibraryEntryActionsSheet(item, true, sheet, renderHolder[0]);
+                    return true;
+                });
+                currentGroupRows.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
         };
-        favorites.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showingHistory[0] = false; render[0].run(); } });
-        history.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showingHistory[0] = true; render[0].run(); } });
-        addLibraryAction(libraryContent, "Gerenciador de downloads", new Runnable() {
-            @Override public void run() { sheet.dismiss(); showDownloadsBottomSheet(); }
+        renderHolder[0] = renderHistory;
+
+        final Runnable enterSearchMode = () -> {
+            if (browserLibraryStore.getHistory().isEmpty()) return;
+            searchMode[0] = true;
+            sheet.toolbar.setVisibility(View.GONE);
+            searchBarWrap.setVisibility(View.VISIBLE);
+            searchInput.setText("");
+            renderHistory.run();
+            searchInput.requestFocus();
+            searchInput.post(() -> {
+                if (isFinishing() || isDestroyed() || !searchMode[0]
+                    || !searchInput.isShown() || !searchInput.hasFocus()) return;
+                android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(searchInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        };
+
+        final Runnable exitSearchMode = () -> {
+            if (!searchMode[0]) return;
+            searchMode[0] = false;
+            hideKeyboard.run();
+            searchInput.setText("");
+            searchBarWrap.setVisibility(View.GONE);
+            sheet.toolbar.setVisibility(View.VISIBLE);
+            renderHistory.run();
+        };
+
+        searchBtn.setOnClickListener(v -> enterSearchMode.run());
+        searchBackBtn.setOnClickListener(v -> exitSearchMode.run());
+        clearSearchBtn.setOnClickListener(v -> {
+            searchInput.setText("");
+            searchInput.requestFocus();
         });
-        addLibraryAction(libraryContent, "Exportar favoritos", new Runnable() {
-            @Override public void run() { exportBookmarks(); }
-        });
-        addLibraryAction(libraryContent, "Importar favoritos", new Runnable() {
-            @Override public void run() { importBookmarks(); }
-        });
-        addLibraryAction(libraryContent, "Limpar histórico", new Runnable() {
-            @Override public void run() {
-                browserLibraryStore.clearHistory();
-                refreshHomeShortcuts();
-                showingHistory[0] = true;
-                render[0].run();
-                Toast.makeText(MainActivity.this, "Histórico limpo", Toast.LENGTH_SHORT).show();
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (searchMode[0]) renderHistory.run();
             }
         });
-        render[0].run();
-        sheet.setContentView(root);
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                hideKeyboard.run();
+                return true;
+            }
+            return false;
+        });
+
+        clearHistoryBtn.setOnClickListener(v -> {
+            if (browserLibraryStore.getHistory().isEmpty()) return;
+            showSnavDecisionSheet(
+                "Limpar histórico?",
+                "Todas as páginas visitadas e pesquisas recentes serão removidas.",
+                "Limpar",
+                "Cancelar",
+                () -> {
+                    browserLibraryStore.clearHistory();
+                    refreshHomeShortcuts();
+                    if (searchMode[0]) exitSearchMode.run();
+                    else renderHistory.run();
+                    showFeedback("Histórico limpo", null, null);
+                },
+                null);
+        });
+
+        sheet.toolbar.setNavigationOnClickListener(v -> {
+            if (searchMode[0]) {
+                exitSearchMode.run();
+                return;
+            }
+            hideKeyboard.run();
+            sheet.dismiss();
+        });
+        sheet.setBackHandler(() -> {
+            if (searchMode[0]) {
+                exitSearchMode.run();
+                return true;
+            }
+            hideKeyboard.run();
+            return false;
+        });
+        sheet.setOnDismissListener(ignored -> hideKeyboard.run());
+
+        renderHistory.run();
+        sheet.setContentView(mainColumn);
         sheet.show();
+    }
+
+    private MaterialCardView createLibraryGroupCard(int cardSurfaceColor, int strokeColor) {
+        MaterialCardView card = new MaterialCardView(this);
+        card.setRadius(dp(20));
+        card.setCardElevation(0f);
+        card.setMaxCardElevation(0f);
+        card.setStrokeWidth(Math.max(1, dp(1)));
+        card.setStrokeColor(strokeColor);
+        card.setCardBackgroundColor(cardSurfaceColor);
+        return card;
+    }
+
+    private LinearLayout buildLibraryEmptyState(int iconRes, String headline, String subtitle,
+            int badgeBgColor, int badgeIconColor, int onSurfaceColor, int onSurfaceVariantColor) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(28), dp(64), dp(28), dp(48));
+
+        FrameLayout iconContainer = new FrameLayout(this);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.RECTANGLE);
+        badgeBg.setCornerRadius(dp(20));
+        badgeBg.setColor(badgeBgColor);
+        iconContainer.setBackground(badgeBg);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setImageTintList(ColorStateList.valueOf(badgeIconColor));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        iconContainer.addView(icon, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+        box.addView(iconContainer, new LinearLayout.LayoutParams(dp(64), dp(64)));
+
+        TextView titleView = new TextView(this);
+        titleView.setText(headline);
+        titleView.setTextSize(18);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTextColor(onSurfaceColor);
+        titleView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.topMargin = dp(18);
+        box.addView(titleView, titleParams);
+
+        TextView subtitleView = new TextView(this);
+        subtitleView.setText(subtitle);
+        subtitleView.setTextSize(14);
+        subtitleView.setTextColor(onSurfaceVariantColor);
+        subtitleView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
+        subParams.topMargin = dp(8);
+        box.addView(subtitleView, subParams);
+
+        return box;
+    }
+
+    private LinearLayout buildLibraryEntryRow(final BrowserLibraryStore.Entry item, String displayTitle,
+            int fallbackIconRes, int trailingIconRes, String trailingDescription,
+            int surfaceColor, int onSurfaceColor, int onSurfaceVariantColor,
+            int outlineVariantColor, int rippleColor,
+            final Runnable onRowClick, final Runnable onTrailingClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(64));
+        row.setPadding(dp(14), dp(8), dp(6), dp(8));
+
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.RECTANGLE);
+        mask.setCornerRadius(dp(14));
+        mask.setColor(Color.WHITE);
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask));
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        FrameLayout iconBox = new FrameLayout(this);
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setShape(GradientDrawable.RECTANGLE);
+        boxBg.setCornerRadius(dp(12));
+        boxBg.setColor(com.google.android.material.color.MaterialColors.layer(surfaceColor, onSurfaceColor, 0.06f));
+        boxBg.setStroke(dp(1), androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 140));
+        iconBox.setBackground(boxBg);
+
+        ImageView icon = new ImageView(this);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setImageResource(fallbackIconRes);
+        icon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        bindFavicon(icon, item.url);
+        iconBox.addView(icon, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        row.addView(iconBox, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView name = new TextView(this);
+        name.setText(displayTitle);
+        name.setTextColor(onSurfaceColor);
+        name.setTextSize(15);
+        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        name.setMaxLines(1);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(name, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView address = new TextView(this);
+        address.setText(item.url);
+        address.setTextColor(onSurfaceVariantColor);
+        address.setTextSize(12);
+        address.setMaxLines(1);
+        address.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams addressParams = new LinearLayout.LayoutParams(-1, -2);
+        addressParams.topMargin = dp(2);
+        textCol.addView(address, addressParams);
+
+        LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        colParams.setMarginStart(dp(12));
+        colParams.setMarginEnd(dp(4));
+        row.addView(textCol, colParams);
+
+        ImageButton trailingBtn = createTabsIconButton(
+            trailingIconRes, trailingDescription, onSurfaceVariantColor, rippleColor);
+        trailingBtn.setPadding(dp(13), dp(13), dp(13), dp(13));
+        trailingBtn.setOnClickListener(v -> onTrailingClick.run());
+        row.addView(trailingBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        row.setOnClickListener(v -> onRowClick.run());
+        return row;
+    }
+
+    private void showLibraryEntryActionsSheet(final BrowserLibraryStore.Entry item,
+            final boolean historyEntry, final BrowserPanel parentSheet, final Runnable refreshList) {
+        if (isFinishing() || isDestroyed() || item == null) return;
+        final int surfaceColor = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+        final int surfaceVariantColor = themeColor(com.google.android.material.R.attr.colorSurfaceVariant, R.color.snav_outline);
+        final int onSurfaceColor = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
+        final int onSurfaceVariantColor = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
+        final int outlineVariantColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline);
+        final int primaryContainerColor = themeColor(com.google.android.material.R.attr.colorPrimaryContainer, R.color.snav_switch_primary_container);
+        final int onPrimaryContainerColor = themeColor(com.google.android.material.R.attr.colorOnPrimaryContainer, R.color.snav_on_surface);
+        final int errorColor = themeColor(androidx.appcompat.R.attr.colorError, R.color.snav_error);
+        final int cardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.35f);
+        final int dividerColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 108);
+
+        final BottomSheetDialog dialog = new BottomSheetDialog(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(24));
+
+        BottomSheetDragHandleView handle = new BottomSheetDragHandleView(this);
+        root.addView(handle, new LinearLayout.LayoutParams(-1, -2));
+
+        String displayTitle = (item.title == null || item.title.trim().isEmpty())
+            ? domainForAddressBar(item.url) : item.title.trim();
+
+        TextView headerTitle = new TextView(this);
+        headerTitle.setText(displayTitle);
+        headerTitle.setTextSize(16);
+        headerTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        headerTitle.setTextColor(onSurfaceColor);
+        headerTitle.setMaxLines(1);
+        headerTitle.setEllipsize(TextUtils.TruncateAt.END);
+        headerTitle.setPadding(dp(8), 0, dp(8), dp(2));
+        root.addView(headerTitle, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView headerUrl = new TextView(this);
+        headerUrl.setText(item.url);
+        headerUrl.setTextSize(12);
+        headerUrl.setTextColor(onSurfaceVariantColor);
+        headerUrl.setMaxLines(1);
+        headerUrl.setEllipsize(TextUtils.TruncateAt.END);
+        headerUrl.setPadding(dp(8), 0, dp(8), dp(14));
+        root.addView(headerUrl, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout actionsCard = addMenuGroupCard(root, cardSurfaceColor, 12);
+        addMenuCardRow(actionsCard, R.drawable.ms_open_in_browser, "Abrir", null,
+            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+            primaryContainerColor, onPrimaryContainerColor, dividerColor, () -> {
+                dialog.dismiss();
+                if (parentSheet != null) parentSheet.dismiss();
+                if (geckoEngine != null) {
+                    loadUrlWithPrivacyHeaders(item.url);
+                    showScreen(2);
+                    vazio.setVisibility(View.GONE);
+                }
+            });
+        addMenuCardDivider(actionsCard, dividerColor);
+        addMenuCardRow(actionsCard, R.drawable.ms_tab, "Abrir em nova aba", null,
+            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+            primaryContainerColor, onPrimaryContainerColor, dividerColor, () -> {
+                dialog.dismiss();
+                if (parentSheet != null) parentSheet.dismiss();
+                createBrowserTab(item.url);
+            });
+
+        if (historyEntry) {
+            boolean alreadyBookmarked = false;
+            for (BrowserLibraryStore.Entry bm : browserLibraryStore.getBookmarks()) {
+                if (item.url.equals(bm.url)) {
+                    alreadyBookmarked = true;
+                    break;
+                }
+            }
+            if (!alreadyBookmarked) {
+                addMenuCardDivider(actionsCard, dividerColor);
+                addMenuCardRow(actionsCard, R.drawable.ms_bookmark_add, "Salvar nos favoritos", null,
+                    null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+                    primaryContainerColor, onPrimaryContainerColor, dividerColor, () -> {
+                        dialog.dismiss();
+                        if (browserLibraryStore.addBookmark(item.title, item.url)) {
+                            showFeedback("Página salva nos favoritos", null, null);
+                        }
+                    });
+            }
+        } else {
+            boolean isPinned = false;
+            for (BrowserLibraryStore.Entry pinned : browserLibraryStore.getPinned()) {
+                if (item.url.equals(pinned.url)) {
+                    isPinned = true;
+                    break;
+                }
+            }
+            final boolean currentlyPinned = isPinned;
+            addMenuCardDivider(actionsCard, dividerColor);
+            addMenuCardRow(actionsCard,
+                currentlyPinned ? R.drawable.ms_keep_off : R.drawable.ms_keep,
+                currentlyPinned ? "Desafixar dos atalhos" : "Fixar nos atalhos",
+                null, null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, dividerColor, () -> {
+                    dialog.dismiss();
+                    if (currentlyPinned) {
+                        if (browserLibraryStore.unpin(item.url)) {
+                            refreshHomeShortcuts();
+                            showFeedback("Página desafixada", null, null);
+                        }
+                    } else {
+                        if (browserLibraryStore.pin(item.title, item.url)) {
+                            refreshHomeShortcuts();
+                            showFeedback("Página fixada nos atalhos", null, null);
+                        } else {
+                            Toast.makeText(MainActivity.this, "Você pode fixar até 4 atalhos", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+        }
+
+        addMenuCardDivider(actionsCard, dividerColor);
+        addMenuCardRow(actionsCard, R.drawable.ms_content_copy, "Copiar endereço", null,
+            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+            primaryContainerColor, onPrimaryContainerColor, dividerColor, () -> {
+                dialog.dismiss();
+                copyContextAddress(item.url);
+            });
+        addMenuCardDivider(actionsCard, dividerColor);
+        addMenuCardRow(actionsCard, R.drawable.ms_share, "Compartilhar", null,
+            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+            primaryContainerColor, onPrimaryContainerColor, dividerColor, () -> {
+                dialog.dismiss();
+                shareContextAddress(item.url);
+            });
+
+        LinearLayout dangerCard = addMenuGroupCard(root, cardSurfaceColor, 0);
+        addMenuCardRow(dangerCard, R.drawable.ms_delete,
+            historyEntry ? "Remover do histórico" : "Remover dos favoritos",
+            null, null, false, 0, true, errorColor, errorColor,
+            primaryContainerColor, onPrimaryContainerColor, dividerColor, () -> {
+                dialog.dismiss();
+                if (historyEntry) {
+                    if (browserLibraryStore.removeHistory(item.url)) {
+                        refreshHomeShortcuts();
+                        if (refreshList != null) refreshList.run();
+                        showFeedback("Página removida do histórico", null, null);
+                    }
+                } else {
+                    if (browserLibraryStore.removeBookmark(item.url)) {
+                        if (refreshList != null) refreshList.run();
+                        showFeedback("Favorito removido", "Desfazer", () -> {
+                            browserLibraryStore.addBookmark(item.title, item.url);
+                            if (activeBookmarksRefreshCallback != null) {
+                                activeBookmarksRefreshCallback.run();
+                            }
+                        });
+                    }
+                }
+            });
+
+        NestedScrollView scroll = new NestedScrollView(this);
+        scroll.addView(root, new FrameLayout.LayoutParams(-1, -2));
+        dialog.setContentView(scroll);
+        dialog.show();
+        View sheetSurface = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheetSurface != null) {
+            sheetSurface.setBackgroundTintList(ColorStateList.valueOf(surfaceColor));
+        }
     }
 
     private void showDownloadsBottomSheet() {
@@ -4824,6 +5787,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     while ((line = reader.readLine()) != null && html.length() <= 2_000_000) html.append(line).append('\n');
                 }
                 int count = browserLibraryStore.importBookmarks(html.toString());
+                if (activeBookmarksRefreshCallback != null) {
+                    activeBookmarksRefreshCallback.run();
+                }
                 Toast.makeText(this, count + " favoritos importados ou já existentes", Toast.LENGTH_LONG).show();
             } else if (requestCode == REQUEST_EXPORT_BOOKMARKS) {
                 try (OutputStream output = getContentResolver().openOutputStream(uri)) {

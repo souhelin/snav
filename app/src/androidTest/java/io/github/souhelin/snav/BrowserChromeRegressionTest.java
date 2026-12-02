@@ -866,6 +866,206 @@ public class BrowserChromeRegressionTest {
         }
     }
 
+    @Test
+    public void bookmarksScreenIsDedicatedMd3WithSortSearchImportExportAndNoForeignFeatures() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                BrowserLibraryStore store = new BrowserLibraryStore(activity);
+                java.util.List<BrowserLibraryStore.Entry> savedBookmarks =
+                    new java.util.ArrayList<>(store.getBookmarks());
+                android.content.SharedPreferences prefs =
+                    activity.getSharedPreferences("Dados", android.content.Context.MODE_PRIVATE);
+                String prevSort = prefs.getString("bookmarks_sort_mode", "recent");
+                try {
+                    for (BrowserLibraryStore.Entry bm : new java.util.ArrayList<>(store.getBookmarks())) {
+                        store.removeBookmark(bm.url);
+                    }
+                    prefs.edit().putString("bookmarks_sort_mode", "recent").apply();
+
+                    ViewGroup host = activity.findViewById(R.id.snav_snackbar_host);
+                    assertEquals(1, host.getChildCount());
+
+                    invoke(activity, "showBookmarksScreen", new Class<?>[0]);
+                    assertEquals(2, host.getChildCount());
+                    View panel = host.getChildAt(1);
+
+                    // Tela própria de Favoritos sem misturar com Histórico ou Biblioteca antiga
+                    assertNotNull(findVisibleText(panel, "Favoritos"));
+                    assertNull(findVisibleText(panel, "Biblioteca"));
+                    assertNull(findVisibleText(panel, "Histórico"));
+                    assertNotNull(findVisibleText(panel, "Nenhum favorito salvo"));
+                    assertNotNull(findVisibleText(panel, "Importar favoritos"));
+
+                    // Nenhum elemento copiado/inexistente (conta, sincronização, pastas, ordenação manual)
+                    assertNull(findVisibleText(panel, "Entrar na conta para sincronizar"));
+                    assertNull(findVisibleText(panel, "Mantenha todos os seus favoritos juntos"));
+                    assertNull(findVisibleText(panel, "Adicionar pasta"));
+                    assertNull(findVisibleText(panel, "Selecionar pasta"));
+                    assertNull(findVisibleByDescription(panel, "Adicionar pasta"));
+
+                    // Menu de ordenação exibe apenas modos reais do Snav
+                    View sortBtn = findVisibleByDescription(panel, "Ordenar favoritos");
+                    assertNotNull(sortBtn);
+                    sortBtn.performClick();
+                    assertNotNull(findVisibleText(panel, "Ordenar por mais recentes"));
+                    assertNotNull(findVisibleText(panel, "Ordenar por mais antigos"));
+                    assertNotNull(findVisibleText(panel, "Ordenar de A a Z"));
+                    assertNotNull(findVisibleText(panel, "Ordenar de Z a A"));
+                    assertNull(findVisibleText(panel, "Ordenação personalizada"));
+                    activity.onBackPressed(); // fecha o menu de ordenação mantendo a tela aberta
+                    assertEquals(2, host.getChildCount());
+
+                    // Popular favoritos reais e testar ordenação + pesquisa local + menu de importação/exportação
+                    activity.onBackPressed();
+                    assertEquals(1, host.getChildCount());
+
+                    store.addBookmark("Zeta Docs", "https://zeta.example.org");
+                    store.addBookmark("Alpha Guia", "https://alpha.example.org");
+                    store.addBookmark("Beta Portal", "https://beta.example.org");
+
+                    java.util.List<BrowserLibraryStore.Entry> az =
+                        MainActivity.sortBookmarks(store.getBookmarks(), "az");
+                    assertEquals("Alpha Guia", az.get(0).title);
+                    assertEquals("Beta Portal", az.get(1).title);
+                    assertEquals("Zeta Docs", az.get(2).title);
+
+                    java.util.List<BrowserLibraryStore.Entry> za =
+                        MainActivity.sortBookmarks(store.getBookmarks(), "za");
+                    assertEquals("Zeta Docs", za.get(0).title);
+                    assertEquals("Beta Portal", za.get(1).title);
+                    assertEquals("Alpha Guia", za.get(2).title);
+
+                    invoke(activity, "showBookmarksScreen", new Class<?>[0]);
+                    assertEquals(2, host.getChildCount());
+                    panel = host.getChildAt(1);
+
+                    assertNotNull(findVisibleText(panel, "Alpha Guia"));
+                    assertNotNull(findVisibleText(panel, "Beta Portal"));
+                    assertNotNull(findVisibleText(panel, "Zeta Docs"));
+
+                    // Menu de mais opções oferece Importar e Exportar favoritos reais do Snav
+                    View moreBtn = findVisibleByDescription(panel, "Mais opções de favoritos");
+                    assertNotNull(moreBtn);
+                    moreBtn.performClick();
+                    assertNotNull(findVisibleText(panel, "Importar favoritos"));
+                    assertNotNull(findVisibleText(panel, "Exportar favoritos"));
+                    activity.onBackPressed();
+                    assertEquals(2, host.getChildCount());
+
+                    // Pesquisa local nos favoritos e retorno com Voltar
+                    View searchBtn = findVisibleByDescription(panel, "Pesquisar nos favoritos");
+                    assertNotNull(searchBtn);
+                    searchBtn.performClick();
+                    android.widget.EditText searchEdit =
+                        findVisibleEditTextByHint(panel, "Pesquisar nos favoritos");
+                    assertNotNull(searchEdit);
+                    searchEdit.setText("beta");
+                    assertNotNull(findVisibleText(panel, "Beta Portal"));
+                    assertNull(findVisibleText(panel, "Zeta Docs"));
+
+                    activity.onBackPressed(); // sai do modo de pesquisa
+                    assertEquals(2, host.getChildCount());
+                    assertNotNull(findVisibleText(panel, "Zeta Docs"));
+
+                    activity.onBackPressed(); // fecha a tela de Favoritos
+                    assertEquals(1, host.getChildCount());
+                } finally {
+                    for (BrowserLibraryStore.Entry bm : new java.util.ArrayList<>(store.getBookmarks())) {
+                        store.removeBookmark(bm.url);
+                    }
+                    for (BrowserLibraryStore.Entry bm : savedBookmarks) {
+                        store.addBookmark(bm.title, bm.url);
+                    }
+                    prefs.edit().putString("bookmarks_sort_mode", prevSort).apply();
+                    while (activity.findViewById(R.id.snav_snackbar_host) instanceof ViewGroup
+                            && ((ViewGroup) activity.findViewById(R.id.snav_snackbar_host)).getChildCount() > 1) {
+                        activity.onBackPressed();
+                    }
+                }
+            });
+        }
+    }
+
+    @Test
+    public void historyScreenIsDedicatedMd3WithDateGroupsSearchIndividualDeleteAndNoForeignFeatures() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                BrowserLibraryStore store = new BrowserLibraryStore(activity);
+                java.util.List<BrowserLibraryStore.Entry> savedHistory =
+                    new java.util.ArrayList<>(store.getHistory());
+                try {
+                    store.clearHistory();
+
+                    ViewGroup host = activity.findViewById(R.id.snav_snackbar_host);
+                    assertEquals(1, host.getChildCount());
+
+                    // Estado vazio dedicado do Histórico sem elementos inexistentes
+                    invoke(activity, "showHistoryScreen", new Class<?>[0]);
+                    assertEquals(2, host.getChildCount());
+                    View panel = host.getChildAt(1);
+
+                    assertNotNull(findVisibleText(panel, "Histórico"));
+                    assertNull(findVisibleText(panel, "Biblioteca"));
+                    assertNull(findVisibleText(panel, "Favoritos"));
+                    assertNotNull(findVisibleText(panel, "Seu histórico está vazio"));
+                    assertNull(findVisibleText(panel, "Abas fechadas recentemente"));
+
+                    activity.onBackPressed();
+                    assertEquals(1, host.getChildCount());
+
+                    // Histórico populado agrupado por data ("Hoje"), pesquisa local e remoção individual
+                    store.addVisit("Documentação MDN", "https://developer.mozilla.org/pt-BR");
+                    store.addVisit("Repositório Snav", "https://github.com/souhelin/snav");
+
+                    invoke(activity, "showHistoryScreen", new Class<?>[0]);
+                    assertEquals(2, host.getChildCount());
+                    panel = host.getChildAt(1);
+
+                    assertNotNull(findVisibleText(panel, "Hoje"));
+                    assertNotNull(findVisibleText(panel, "Documentação MDN"));
+                    assertNotNull(findVisibleText(panel, "Repositório Snav"));
+                    assertNotNull(findVisibleByDescription(panel, "Limpar histórico"));
+                    assertNull(findVisibleText(panel, "Abas fechadas recentemente"));
+
+                    // Pesquisa local no histórico
+                    View searchBtn = findVisibleByDescription(panel, "Pesquisar no histórico");
+                    assertNotNull(searchBtn);
+                    searchBtn.performClick();
+                    android.widget.EditText searchEdit =
+                        findVisibleEditTextByHint(panel, "Pesquisar no histórico");
+                    assertNotNull(searchEdit);
+                    searchEdit.setText("mdn");
+                    assertNotNull(findVisibleText(panel, "Documentação MDN"));
+                    assertNull(findVisibleText(panel, "Repositório Snav"));
+
+                    activity.onBackPressed(); // sai da pesquisa
+                    assertEquals(2, host.getChildCount());
+                    assertNotNull(findVisibleText(panel, "Repositório Snav"));
+
+                    // Remoção individual pelo botão "✕" da linha
+                    View removeRowBtn = findVisibleByDescription(panel, "Remover do histórico: Documentação MDN");
+                    assertNotNull(removeRowBtn);
+                    removeRowBtn.performClick();
+                    assertNull(findVisibleText(panel, "Documentação MDN"));
+                    assertNotNull(findVisibleText(panel, "Repositório Snav"));
+
+                    activity.onBackPressed();
+                    assertEquals(1, host.getChildCount());
+                } finally {
+                    store.clearHistory();
+                    for (int i = savedHistory.size() - 1; i >= 0; i--) {
+                        BrowserLibraryStore.Entry h = savedHistory.get(i);
+                        store.addVisit(h.title, h.url);
+                    }
+                    while (activity.findViewById(R.id.snav_snackbar_host) instanceof ViewGroup
+                            && ((ViewGroup) activity.findViewById(R.id.snav_snackbar_host)).getChildCount() > 1) {
+                        activity.onBackPressed();
+                    }
+                }
+            });
+        }
+    }
+
     private static int countViewsWithTag(View view, Object tag) {
         if (view == null || view.getVisibility() != View.VISIBLE) return 0;
         int count = tag.equals(view.getTag()) ? 1 : 0;

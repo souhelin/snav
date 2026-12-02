@@ -57,7 +57,11 @@ public class AdaptiveDestinationsTest {
                 assertEquals(2, host.getChildCount());
                 activity.onBackPressed();
                 assertEquals(1, host.getChildCount());
-                invoke(activity, "showBrowserLibraryBottomSheet", new Class<?>[]{boolean.class}, false);
+                invoke(activity, "showBookmarksScreen", new Class<?>[0]);
+                assertEquals(2, host.getChildCount());
+                activity.onBackPressed();
+                assertEquals(1, host.getChildCount());
+                invoke(activity, "showHistoryScreen", new Class<?>[0]);
                 assertEquals(2, host.getChildCount());
                 activity.onBackPressed();
                 invoke(activity, "showDownloadsBottomSheet", new Class<?>[0]);
