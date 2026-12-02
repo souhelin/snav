@@ -1066,6 +1066,109 @@ public class BrowserChromeRegressionTest {
         }
     }
 
+    @Test
+    public void eachTabOpensUniqueIsolatedGeckoSessionWithoutMixingNavigation() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                try {
+                    GeckoEngineController engine = (GeckoEngineController) field(activity, "geckoEngine");
+                    org.mozilla.geckoview.GeckoSession session0 = engine.getSession();
+                    assertNotNull(session0);
+                    assertTrue(session0.isOpen());
+                    assertTrue(session0.getPromptDelegate() instanceof GeckoPromptController);
+                    assertNotNull(session0.getPermissionDelegate());
+
+                    // Navega na Aba 0 e popula histórico de voltar isolado
+                    session0.getNavigationDelegate().onLocationChange(
+                        session0, "https://developer.mozilla.org/pt-BR", java.util.Collections.emptyList(), false);
+                    session0.getNavigationDelegate().onCanGoBack(session0, true);
+                    session0.getContentDelegate().onTitleChange(session0, "MDN");
+                    assertEquals("https://developer.mozilla.org/pt-BR", engine.getCurrentUri());
+                    assertTrue(engine.canGoBack());
+
+                    // Cria Aba 1: deve receber GeckoSession própria e histórico limpo
+                    invoke(activity, "createBrowserTab", new Class<?>[]{String.class}, (String) null);
+                    org.mozilla.geckoview.GeckoSession session1 = engine.getSession();
+                    assertNotNull(session1);
+                    assertNotSame("Cada aba deve ter uma GeckoSession própria", session0, session1);
+                    assertTrue(session1.isOpen());
+                    assertTrue("A sessão da aba anterior continua aberta em segundo plano", session0.isOpen());
+                    assertTrue(session1.getPromptDelegate() instanceof GeckoPromptController);
+                    assertNotNull(session1.getPermissionDelegate());
+                    assertNull("Nova aba não deve herdar URL de outra aba", engine.getCurrentUri());
+                    assertFalse("Nova aba não deve herdar histórico Voltar de outra aba", engine.canGoBack());
+                    assertFalse(engine.canGoForward());
+
+                    // Callback tardio na Aba 0 em segundo plano NÃO pode vazar para a Aba 1 ativa
+                    session0.getNavigationDelegate().onLocationChange(
+                        session0, "https://developer.mozilla.org/pt-BR/docs/Web",
+                        java.util.Collections.emptyList(), false);
+                    session0.getContentDelegate().onTitleChange(session0, "MDN Web Docs");
+                    assertNull("Evento em segundo plano da Aba 0 não pode alterar a Aba 1", engine.getCurrentUri());
+                    assertFalse(engine.canGoBack());
+
+                    // Volta para a Aba 0: recupera exatamente sua própria sessão e navegação isolada
+                    invoke(activity, "switchBrowserTab", new Class<?>[]{int.class}, 0);
+                    assertSame(session0, engine.getSession());
+                    assertEquals("https://developer.mozilla.org/pt-BR/docs/Web", engine.getCurrentUri());
+                    assertTrue(engine.canGoBack());
+
+                    // Fecha a Aba 0: fecha sua GeckoSession e ativa a Aba 1 sem misturar histórico
+                    invoke(activity, "closeBrowserTab", new Class<?>[]{int.class}, 0);
+                    assertFalse("Sessão da aba fechada deve ser encerrada", session0.isOpen());
+                    assertSame(session1, engine.getSession());
+                    assertFalse(engine.canGoBack());
+                } finally {
+                    while (activity.findViewById(R.id.snav_snackbar_host) instanceof ViewGroup
+                            && ((ViewGroup) activity.findViewById(R.id.snav_snackbar_host)).getChildCount() > 1) {
+                        activity.onBackPressed();
+                    }
+                    invoke(activity, "closeAllBrowserTabs", new Class<?>[0]);
+                }
+            });
+        }
+    }
+
+    @Test
+    public void addressBarReaderIconOnlyVisibleWhenPageIsReaderCompatible() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                try {
+                    GeckoEngineController engine = (GeckoEngineController) field(activity, "geckoEngine");
+                    org.mozilla.geckoview.GeckoSession session = engine.getSession();
+                    View readerBtn = activity.findViewById(R.id.button_toolbar_reader);
+                    View vazioView = activity.findViewById(R.id.vazio);
+                    assertNotNull(readerBtn);
+
+                    // Página HTTPS carregada porém NÃO compatível com modo leitura: ícone permanece oculto
+                    screen(activity, 2);
+                    vazioView.setVisibility(View.GONE);
+                    session.getNavigationDelegate().onLocationChange(
+                        session, "https://www.google.com/", java.util.Collections.emptyList(), false);
+                    session.getProgressDelegate().onPageStop(session, true);
+                    activity.setCurrentPageReaderable(false);
+                    assertEquals(
+                        "Ícone de leitura deve ficar oculto em páginas incompatíveis",
+                        View.GONE, readerBtn.getVisibility());
+
+                    // Página HTTPS compatível com modo leitura: ícone fica visível na barra de endereço
+                    activity.setCurrentPageReaderable(true);
+                    assertEquals(
+                        "Ícone de leitura deve ficar visível quando a página é compatível",
+                        View.VISIBLE, readerBtn.getVisibility());
+
+                    // Ao iniciar nova navegação, a compatibilidade reseta e o ícone oculta novamente
+                    session.getProgressDelegate().onPageStart(session, "https://github.com/");
+                    assertEquals(
+                        "Ícone de leitura deve ocultar ao iniciar carregamento de outra página",
+                        View.GONE, readerBtn.getVisibility());
+                } finally {
+                    invoke(activity, "closeAllBrowserTabs", new Class<?>[0]);
+                }
+            });
+        }
+    }
+
     private static int countViewsWithTag(View view, Object tag) {
         if (view == null || view.getVisibility() != View.VISIBLE) return 0;
         int count = tag.equals(view.getTag()) ? 1 : 0;

@@ -180,6 +180,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private ImageButton clearSearchButton;
 	private MaterialButton homePrivacyButton;
 	private boolean homeShortcutsExpanded = false;
+	private boolean currentPageReaderable = false;
+	private int readerCheckId = 0;
 	private static final String STATE_BROWSER_TABS = "snav_browser_tabs";
 	private static final String STATE_ACTIVE_TAB = "snav_active_tab";
 	private TimerTask time;
@@ -252,7 +254,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		String title;
 		String url;
 		GeckoSession.SessionState state;
+		GeckoSession geckoSession;
 		Bitmap thumbnail;
+		boolean readerable;
 		BrowserTab(String title, String url, GeckoSession.SessionState state) {
 			this.title = title;
 			this.url = url;
@@ -1289,7 +1293,18 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				active.state = state == null ? geckoEngine.getSessionState() : new GeckoSession.SessionState(state);
 				active.url = uri; active.title = currentPageTitle;
 				ArrayList<Bundle> tabBundles = new ArrayList<>();
-				for (BrowserTab tab : browserTabs) { Bundle item = new Bundle(); item.putString("title", tab.title); item.putString("url", tab.url); if (tab.state != null) item.putParcelable("state", tab.state); tabBundles.add(item); }
+				for (BrowserTab tab : browserTabs) {
+					if (tab != active && tab.geckoSession != null && geckoEngine.ownsSession(tab.geckoSession)) {
+						geckoEngine.flushSessionState(tab.geckoSession);
+						GeckoSession.SessionState tabState = geckoEngine.getSessionState(tab.geckoSession);
+						if (tabState != null) tab.state = new GeckoSession.SessionState(tabState);
+					}
+					Bundle item = new Bundle();
+					item.putString("title", tab.title);
+					item.putString("url", tab.url);
+					if (tab.state != null) item.putParcelable("state", tab.state);
+					tabBundles.add(item);
+				}
 				outState.putParcelableArrayList(STATE_BROWSER_TABS, tabBundles); outState.putInt(STATE_ACTIVE_TAB, activeBrowserTab);
 			}
 		}
@@ -1389,6 +1404,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		activeMenuSheet = null;
 		if (activePanel != null) activePanel.dismiss();
 		readerRequestId++;
+		readerCheckId++;
 		readerModePending = false;
 		if (pendingGeckoDownload != null) {
 			closeResponseBody(pendingGeckoDownload);
@@ -1778,6 +1794,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 						new GeckoResult.Consumer<PageExtractionController.PageMetadata>() {
 							@Override public void accept(final PageExtractionController.PageMetadata metadata) {
 								if (metadata == null || !metadata.isReaderable) {
+								runOnUiThread(() -> setCurrentPageReaderable(false));
 								showReaderExtractionError(requestId, sourceUri, sourceSession,
 									"Esta página não possui um artigo compatível com o modo de leitura");
 									return;
@@ -1867,6 +1884,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			showReaderExtractionErrorOnUi("A visualização de leitura não está disponível");
 			return;
 		}
+		setCurrentPageReaderable(true);
 		if (readerContentView != null) browserContentContainer.removeView(readerContentView);
 		LinearLayout page = new LinearLayout(this);
 		page.setOrientation(LinearLayout.VERTICAL);
@@ -2084,6 +2102,77 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
     }
 
+    void setCurrentPageReaderable(boolean compatible) {
+        readerCheckId++;
+        currentPageReaderable = compatible;
+        if (geckoEngine != null) {
+            GeckoSession activeSession = geckoEngine.getSession();
+            geckoEngine.setReaderable(activeSession, compatible);
+            if (!browserTabs.isEmpty() && activeBrowserTab >= 0 && activeBrowserTab < browserTabs.size()) {
+                browserTabs.get(activeBrowserTab).readerable = compatible;
+            }
+        }
+        updateTopBar();
+    }
+
+    private void scheduleReaderabilityCheck() {
+        if (geckoEngine == null || !hasUsablePage()) {
+            setCurrentPageReaderable(false);
+            return;
+        }
+        final GeckoSession targetSession = geckoEngine.getSession();
+        final String targetUri = geckoEngine.getCurrentUri();
+        if (targetSession == null || !isSecureOrigin(targetUri)) {
+            setCurrentPageReaderable(false);
+            return;
+        }
+        final int checkId = ++readerCheckId;
+        try {
+            targetSession.getSessionPageExtractor().getPageMetadata().accept(
+                new GeckoResult.Consumer<PageExtractionController.PageMetadata>() {
+                    @Override public void accept(final PageExtractionController.PageMetadata metadata) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed() || geckoEngine == null) return;
+                            boolean compatible = metadata != null && metadata.isReaderable;
+                            geckoEngine.setReaderable(targetSession, compatible);
+                            for (BrowserTab tab : browserTabs) {
+                                if (tab.geckoSession == targetSession) {
+                                    tab.readerable = compatible;
+                                    break;
+                                }
+                            }
+                            if (checkId == readerCheckId
+                                && targetSession == geckoEngine.getSession()
+                                && targetUri.equals(geckoEngine.getCurrentUri())) {
+                                currentPageReaderable = compatible;
+                                updateTopBar();
+                            }
+                        });
+                    }
+                },
+                new GeckoResult.Consumer<Throwable>() {
+                    @Override public void accept(final Throwable error) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed() || geckoEngine == null) return;
+                            geckoEngine.setReaderable(targetSession, false);
+                            for (BrowserTab tab : browserTabs) {
+                                if (tab.geckoSession == targetSession) {
+                                    tab.readerable = false;
+                                    break;
+                                }
+                            }
+                            if (checkId == readerCheckId && targetSession == geckoEngine.getSession()) {
+                                currentPageReaderable = false;
+                                updateTopBar();
+                            }
+                        });
+                    }
+                });
+        } catch (RuntimeException ignored) {
+            setCurrentPageReaderable(false);
+        }
+    }
+
     private void updateTopBar() {
         if (linear_b == null || tela1 == null || text_barra == null) return;
         boolean browser = tela2.getVisibility() == View.VISIBLE;
@@ -2103,7 +2192,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 : "Pesquisar ou inserir endereço");
         }
         if (toolbarReaderButton != null) {
-            boolean showReader = browser && (pageReady || readerMode || readerModePending);
+            boolean showReader = browser && ((pageReady && currentPageReaderable) || readerMode || readerModePending);
             toolbarReaderButton.setVisibility(showReader ? View.VISIBLE : View.GONE);
             boolean activeReader = readerMode || readerModePending;
             toolbarReaderButton.setImageTintList(android.content.res.ColorStateList.valueOf(
@@ -2711,8 +2800,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
     }
 
-    private void installSelectionActions() {
-        geckoEngine.getSession().setSelectionActionDelegate(new org.mozilla.geckoview.BasicSelectionActionDelegate(this) {
+    private void installSelectionActions(GeckoSession targetSession) {
+        if (targetSession == null) return;
+        targetSession.setSelectionActionDelegate(new org.mozilla.geckoview.BasicSelectionActionDelegate(this) {
             private static final int SEARCH = 0x534e41;
             @Override public boolean onPrepareActionMode(android.view.ActionMode mode, android.view.Menu menu) {
                 boolean changed = super.onPrepareActionMode(mode, menu);
@@ -2734,6 +2824,45 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 return super.onActionItemClicked(mode, item);
             }
         });
+    }
+
+    private void configureTabSessionDelegates(final GeckoSession targetSession) {
+        if (targetSession == null) return;
+        if (geckoPrompts != null) {
+            geckoPrompts.attachSession(targetSession);
+        }
+        if (extensionManager != null) {
+            extensionManager.attachToSession(targetSession);
+        }
+        installGeckoPermissionDelegate(targetSession);
+        installSelectionActions(targetSession);
+        targetSession.setTranslationsSessionDelegate(
+            new TranslationsController.SessionTranslation.Delegate() {
+                @Override public void onTranslationStateChange(
+                    GeckoSession session,
+                    TranslationsController.SessionTranslation.TranslationState state
+                ) {
+                    if (state != null && state.detectedLanguages != null
+                        && state.detectedLanguages.docLangTag != null) {
+                        String lang = state.detectedLanguages.docLangTag;
+                        if (geckoEngine != null) {
+                            geckoEngine.setDetectedLanguage(session, lang);
+                            if (session == geckoEngine.getSession()) {
+                                detectedPageLanguage = lang;
+                            }
+                        }
+                    }
+                }
+            });
+    }
+
+    private void disposeTabSessionDelegates(GeckoSession targetSession) {
+        if (targetSession == null) return;
+        if (geckoPrompts != null) geckoPrompts.detachSession(targetSession);
+        if (extensionManager != null) extensionManager.detachSession(targetSession);
+        targetSession.setPermissionDelegate(null);
+        targetSession.setSelectionActionDelegate(null);
+        targetSession.setTranslationsSessionDelegate(null);
     }
 
     private void downloadShortcut(final String url) {
@@ -3038,22 +3167,68 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         if (index == activeBrowserTab) {
             BrowserTab same = browserTabs.get(index);
+            if (same.geckoSession == null || !geckoEngine.ownsSession(same.geckoSession)) {
+                activateSelectedBrowserTab(same);
+                return;
+            }
             showScreen(same.url == null || "about:blank".equals(same.url) ? 1 : 2);
             return;
         }
-        captureActiveTabState(); activeBrowserTab = index;
-        if (extensionManager != null) extensionManager.onPageChanged();
-        BrowserTab target = browserTabs.get(index);
+        captureActiveTabState();
+        activeBrowserTab = index;
+        activateSelectedBrowserTab(browserTabs.get(index));
+    }
+
+    private void activateSelectedBrowserTab(BrowserTab target) {
+        if (geckoEngine == null || target == null) return;
+        boolean newlyCreatedSession = false;
+        if (target.geckoSession == null || !geckoEngine.ownsSession(target.geckoSession)) {
+            target.geckoSession = geckoEngine.createTabSession();
+            newlyCreatedSession = true;
+        }
+        geckoEngine.selectSession(target.geckoSession);
+        if (geckoPrompts != null) geckoPrompts.setActiveSession(target.geckoSession);
+        if (extensionManager != null) extensionManager.setActiveSession(target.geckoSession);
+
         exitReaderMode();
+        readerCheckId++;
+        stoppedByUser = false;
+        failedPageUrl = null;
         if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
-        if (target.state != null) geckoEngine.restoreState(target.state, target.url);
-        else if (target.url != null && target.url.startsWith("https://")) loadUrlWithPrivacyHeaders(target.url);
-        else geckoEngine.loadUri("about:blank", false);
+
+        if (newlyCreatedSession) {
+            if (target.state != null) {
+                geckoEngine.restoreState(target.state, target.url);
+            } else if (target.url != null && target.url.startsWith("https://")) {
+                loadUrlWithPrivacyHeaders(target.url);
+            }
+        }
+
+        String sessionUri = geckoEngine.getCurrentUri(target.geckoSession);
+        String effectiveUrl = (sessionUri != null && !sessionUri.isEmpty()) ? sessionUri : target.url;
+        boolean isBlank = effectiveUrl == null || effectiveUrl.isEmpty() || "about:blank".equals(effectiveUrl);
+
         currentPageTitle = target.title;
-        updateAddressBarDisplay(target.url);
-        vazio.setVisibility(target.url == null || target.url.isEmpty() || "about:blank".equals(target.url) ? View.VISIBLE : View.GONE);
-        updateTabCounter(); persistBrowserTabs();
-        showScreen(target.url == null || "about:blank".equals(target.url) ? 1 : 2);
+        geckoScrollY = geckoEngine.getScrollY(target.geckoSession);
+        detectedPageLanguage = geckoEngine.getDetectedLanguage(target.geckoSession);
+        currentPageReaderable = !isBlank && (target.readerable || geckoEngine.isReaderable(target.geckoSession));
+
+        if (geckoEngine.isPageLoading(target.geckoSession)) {
+            loadingPageUrl = effectiveUrl;
+            beginPageProgress();
+        } else {
+            loadingPageUrl = null;
+            finishPageProgress();
+        }
+
+        updateAddressBarDisplay(isBlank ? null : effectiveUrl);
+        vazio.setVisibility(isBlank ? View.VISIBLE : View.GONE);
+        updateTabCounter();
+        persistBrowserTabs();
+        showScreen(isBlank ? 1 : 2);
+        if (!isBlank && !pageLoading && !currentPageReaderable) {
+            scheduleReaderabilityCheck();
+        }
     }
 
     private void createBrowserTab() { createBrowserTab(null); }
@@ -3071,37 +3246,47 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         if (browserTabs.size() <= 1) {
             exitReaderMode();
+            readerCheckId++;
+            currentPageReaderable = false;
+            detectedPageLanguage = null;
+            geckoScrollY = 0;
+            loadingPageUrl = null;
+            finishPageProgress();
             if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
             BrowserTab only = browserTabs.get(0);
             only.title = "Nova aba";
             only.url = null;
             only.state = null;
             only.thumbnail = null;
+            only.readerable = false;
             currentPageTitle = null;
             activeBrowserTab = 0;
+            if (geckoEngine != null) {
+                only.geckoSession = geckoEngine.replaceActiveWithFreshSession();
+                if (geckoPrompts != null) geckoPrompts.setActiveSession(only.geckoSession);
+                if (extensionManager != null) extensionManager.setActiveSession(only.geckoSession);
+            }
             updateAddressBarDisplay(null);
             vazio.setVisibility(View.VISIBLE);
-            if (geckoEngine != null) geckoEngine.loadUri("about:blank", false);
             showScreen(1);
         } else {
             boolean closingActive = index == activeBrowserTab;
-            if (closingActive) captureActiveTabState();
             BrowserTab removed = browserTabs.remove(index);
-            if (removed != null) removed.thumbnail = null;
-            if (index < activeBrowserTab) activeBrowserTab--;
-            else if (closingActive) activeBrowserTab = Math.min(index, browserTabs.size() - 1);
+            if (removed != null) {
+                removed.thumbnail = null;
+            }
+            if (index < activeBrowserTab) {
+                activeBrowserTab--;
+            } else if (closingActive) {
+                activeBrowserTab = Math.min(index, browserTabs.size() - 1);
+            }
             if (closingActive) {
-                exitReaderMode();
-                if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
                 BrowserTab selected = browserTabs.get(activeBrowserTab);
-                if (selected.state != null) geckoEngine.restoreState(selected.state, selected.url);
-                else if (selected.url != null && selected.url.startsWith("https://")) loadUrlWithPrivacyHeaders(selected.url);
-                else geckoEngine.loadUri("about:blank", false);
-                currentPageTitle = selected.title;
-                updateAddressBarDisplay(selected.url);
-                boolean isBlank = selected.url == null || selected.url.isEmpty() || "about:blank".equals(selected.url);
-                vazio.setVisibility(isBlank ? View.VISIBLE : View.GONE);
-                showScreen(isBlank ? 1 : 2);
+                activateSelectedBrowserTab(selected);
+            }
+            if (removed != null && removed.geckoSession != null && geckoEngine != null) {
+                geckoEngine.closeTabSession(removed.geckoSession);
+                removed.geckoSession = null;
             }
         }
         updateTabCounter();
@@ -3115,18 +3300,35 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void closeAllBrowserTabs() {
+        if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         exitReaderMode();
+        readerCheckId++;
+        currentPageReaderable = false;
+        detectedPageLanguage = null;
+        geckoScrollY = 0;
+        loadingPageUrl = null;
+        finishPageProgress();
         if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
+        GeckoSession freshSession = geckoEngine == null ? null : geckoEngine.replaceActiveWithFreshSession();
         for (BrowserTab tab : browserTabs) {
             tab.thumbnail = null;
+            if (tab.geckoSession != null && tab.geckoSession != freshSession && geckoEngine != null) {
+                geckoEngine.closeTabSession(tab.geckoSession);
+            }
+            tab.geckoSession = null;
         }
         browserTabs.clear();
-        browserTabs.add(new BrowserTab("Nova aba", null, null));
+        BrowserTab freshTab = new BrowserTab("Nova aba", null, null);
+        freshTab.geckoSession = freshSession;
+        browserTabs.add(freshTab);
+        if (freshSession != null) {
+            if (geckoPrompts != null) geckoPrompts.setActiveSession(freshSession);
+            if (extensionManager != null) extensionManager.setActiveSession(freshSession);
+        }
         currentPageTitle = null;
         activeBrowserTab = 0;
         updateAddressBarDisplay(null);
         vazio.setVisibility(View.VISIBLE);
-        if (geckoEngine != null) geckoEngine.loadUri("about:blank", false);
         updateTabCounter();
         persistBrowserTabs();
         showScreen(1);
@@ -6258,11 +6460,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		return "https".equalsIgnoreCase(parsed.getScheme()) && parsed.getHost() != null && parsed.getUserInfo() == null;
 	}
 
-	private void installGeckoPermissionDelegate() {
-		geckoEngine.getSession().setPermissionDelegate(new GeckoSession.PermissionDelegate() {
+	private void installGeckoPermissionDelegate(GeckoSession targetSession) {
+		if (targetSession == null) return;
+		targetSession.setPermissionDelegate(new GeckoSession.PermissionDelegate() {
 			@Override
 			public void onAndroidPermissionsRequest(GeckoSession session, String[] permissions,
 				GeckoSession.PermissionDelegate.Callback callback) {
+				if (geckoEngine == null || session != geckoEngine.getSession()) {
+					callback.reject();
+					return;
+				}
 				String origin = geckoEngine.getCurrentUri();
 				if (!isSecureOrigin(origin) || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
 					callback.reject();
@@ -6319,6 +6526,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			@Override
 			public GeckoResult<Integer> onContentPermissionRequest(GeckoSession session,
 				final GeckoSession.PermissionDelegate.ContentPermission permission) {
+                if (geckoEngine == null || session != geckoEngine.getSession()) {
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
+                }
                 String label = requestableContentPermissionLabel(permission.permission);
                 final String topOrigin = geckoEngine == null ? null : geckoEngine.getCurrentUri();
                 if (label == null || !isSecureOrigin(permission.uri) || !isSecureOrigin(topOrigin)
@@ -6363,6 +6573,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				GeckoSession.PermissionDelegate.MediaSource[] video,
 				GeckoSession.PermissionDelegate.MediaSource[] audio,
 				GeckoSession.PermissionDelegate.MediaCallback callback) {
+				if (geckoEngine == null || session != geckoEngine.getSession()) {
+					callback.reject();
+					return;
+				}
 				boolean hasVideo = video != null && video.length > 0;
 				boolean hasAudio = audio != null && audio.length > 0;
 				if (!isSecureOrigin(uri) || (!hasVideo && !hasAudio)
@@ -6662,6 +6876,23 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			new GeckoResult.Consumer<Void>() {
 				@Override public void accept(Void ignored) {
                     browserLibraryStore.clearHistory();
+                    exitReaderMode();
+                    readerCheckId++;
+                    currentPageReaderable = false;
+                    currentPageTitle = null;
+                    for (BrowserTab tab : browserTabs) {
+                        tab.thumbnail = null;
+                        tab.geckoSession = null;
+                    }
+                    browserTabs.clear();
+                    BrowserTab fresh = new BrowserTab("Nova aba", null, null);
+                    if (geckoEngine != null) fresh.geckoSession = geckoEngine.getSession();
+                    browserTabs.add(fresh);
+                    activeBrowserTab = 0;
+                    updateAddressBarDisplay(null);
+                    vazio.setVisibility(View.VISIBLE);
+                    updateTabCounter();
+                    persistBrowserTabs();
                     refreshHomeShortcuts();
                     updateTopBar();
 					if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Dados de navegação removidos", Toast.LENGTH_SHORT).show();
@@ -7025,6 +7256,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     browserToolbar.reset(tela2.getVisibility() == View.VISIBLE && !isInBrowserFullScreenOrPip());
                     logDiagnostic("Navegação Gecko iniciada: " + safeHostForDiagnostics(uri));
                     loadingPageUrl = uri;
+                    readerCheckId++;
+                    currentPageReaderable = false;
+                    if (!browserTabs.isEmpty() && activeBrowserTab >= 0 && activeBrowserTab < browserTabs.size()) {
+                        browserTabs.get(activeBrowserTab).readerable = false;
+                    }
                     beginPageProgress();
                     vazio.setVisibility(View.GONE);
                     stoppedByUser = false;
@@ -7038,12 +7274,17 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     finishPageProgress();
                     stoppedByUser = false;
                     updateTopBar();
+                    if (success && hasUsablePage()) {
+                        scheduleReaderabilityCheck();
+                    }
                     // A stop can belong to an interrupted load; it must not decide
                     // whether the current tab is empty or replace its content.
                 }
                 @Override public void onPageLoadError(String uri) {
                     if (stoppedByUser || !isSecureOrigin(uri)) return;
                     logDiagnostic("Falha de carregamento Gecko: " + safeHostForDiagnostics(uri));
+                    readerCheckId++;
+                    currentPageReaderable = false;
                     failedPageUrl = uri;
                     vazio.setVisibility(View.GONE);
                     if (pageErrorView != null) pageErrorView.setVisibility(View.VISIBLE);
@@ -7061,6 +7302,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
                 @Override public void onLocationChanged(String uri) {
                     if (extensionManager != null) extensionManager.onPageChanged();
+                    String previousTabUrl = (!browserTabs.isEmpty() && activeBrowserTab >= 0 && activeBrowserTab < browserTabs.size())
+                        ? browserTabs.get(activeBrowserTab).url : null;
+                    if (uri == null || !uri.equals(previousTabUrl)) {
+                        readerCheckId++;
+                        currentPageReaderable = false;
+                        if (!browserTabs.isEmpty() && activeBrowserTab >= 0 && activeBrowserTab < browserTabs.size()) {
+                            browserTabs.get(activeBrowserTab).readerable = false;
+                        }
+                    }
                     if (uri != null && readerOriginalUri != null && !uri.equals(readerOriginalUri)) {
                         if (readerModePending) {
                             readerRequestId++;
@@ -7088,6 +7338,37 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                         refreshHomeShortcuts();
                     }
                     // The address bar intentionally displays the domain, never the page title.
+                }
+                @Override public void onBackgroundTabUpdated(
+                    GeckoSession tabSession,
+                    String uri,
+                    String title,
+                    GeckoSession.SessionState state
+                ) {
+                    if (tabSession == null) return;
+                    boolean changed = false;
+                    for (BrowserTab tab : browserTabs) {
+                        if (tab.geckoSession == tabSession) {
+                            if (uri != null && !uri.isEmpty() && !"about:blank".equals(uri) && !uri.equals(tab.url)) {
+                                tab.url = uri;
+                                changed = true;
+                            }
+                            if (title != null && !title.trim().isEmpty() && !title.equals(tab.title)) {
+                                tab.title = title;
+                                changed = true;
+                            }
+                            if (state != null) {
+                                tab.state = new GeckoSession.SessionState(state);
+                            }
+                            break;
+                        }
+                    }
+                    if (changed) {
+                        persistBrowserTabs();
+                        if (activeTabsRefreshCallback != null) {
+                            activeTabsRefreshCallback.run();
+                        }
+                    }
                 }
                 @Override public void onInsecureNavigationBlocked(String uri, String source) {
                     showInsecureConnectionDialog(uri);
@@ -7161,23 +7442,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoPrompts = new GeckoPromptController(this, geckoEngine.getSession(),
             () -> geckoEngine == null ? null : geckoEngine.getCurrentUri(),
             () -> activityResumed && tela2.getVisibility() == View.VISIBLE && activePanel == null);
-        installGeckoPermissionDelegate();
+        geckoEngine.setSessionConfigurer(
+            this::configureTabSessionDelegates,
+            this::disposeTabSessionDelegates);
         updateBrowserActivity();
         if (browserTabs.isEmpty()) browserTabs.add(new BrowserTab("Nova aba", pendingRestoreUri, null));
+        browserTabs.get(activeBrowserTab).geckoSession = geckoEngine.getSession();
         persistBrowserTabs();
         updateTabCounter();
-        geckoEngine.getSession().setTranslationsSessionDelegate(
-            new TranslationsController.SessionTranslation.Delegate() {
-                @Override public void onTranslationStateChange(
-                    GeckoSession session,
-                    TranslationsController.SessionTranslation.TranslationState state
-                ) {
-                    if (state != null && state.detectedLanguages != null
-                        && state.detectedLanguages.docLangTag != null) {
-                        detectedPageLanguage = state.detectedLanguages.docLangTag;
-                    }
-                }
-            });
         if (pendingSessionState != null) {
             geckoEngine.restoreState(pendingSessionState, pendingRestoreUri);
             pendingSessionState = null;
@@ -7189,7 +7461,6 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 loadUrlWithPrivacyHeaders(activeTab.url);
         }
         pendingRestoreUri = null;
-        installSelectionActions();
         setupPullToRefresh();
     }
 	

@@ -19,7 +19,9 @@ import java.util.function.BooleanSupplier;
 final class GeckoPromptController implements PromptDelegate {
     private static final int REQUEST_SITE_FILE = 4110;
     private final Activity activity;
-    private final GeckoSession session;
+    private GeckoSession session;
+    private final java.util.Set<GeckoSession> attachedSessions =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private final Supplier<String> currentUri;
     private final BooleanSupplier canShowPrompts;
     private Pending pending;
@@ -37,7 +39,35 @@ final class GeckoPromptController implements PromptDelegate {
         this.session = session;
         this.currentUri = currentUri;
         this.canShowPrompts = canShowPrompts;
-        session.setPromptDelegate(this);
+        attachSession(session);
+    }
+
+    void attachSession(GeckoSession target) {
+        if (target == null) return;
+        attachedSessions.add(target);
+        target.setPromptDelegate(this);
+    }
+
+    void setActiveSession(GeckoSession target) {
+        if (target == null) return;
+        if (this.session != target) {
+            cancelPending();
+            this.session = target;
+        }
+        attachSession(target);
+    }
+
+    void detachSession(GeckoSession target) {
+        if (target == null) return;
+        if (this.session == target) {
+            cancelPending();
+        }
+        attachedSessions.remove(target);
+        target.setPromptDelegate(null);
+    }
+
+    private boolean canPresentFor(GeckoSession source) {
+        return source != null && source == session && canShowPrompts.getAsBoolean();
     }
 
     private Pending begin(BasePrompt prompt) {
@@ -87,14 +117,14 @@ final class GeckoPromptController implements PromptDelegate {
     }
 
     @Override public GeckoResult<PromptResponse> onAlertPrompt(GeckoSession session, AlertPrompt prompt) {
-        if (!canShowPrompts.getAsBoolean()) return GeckoResult.fromValue(prompt.dismiss());
+        if (!canPresentFor(session)) return GeckoResult.fromValue(prompt.dismiss());
         Pending request = begin(prompt);
         return show(request, builder(prompt.message).setPositiveButton("OK",
             (dialog, which) -> finish(request, prompt::dismiss)));
     }
 
     @Override public GeckoResult<PromptResponse> onButtonPrompt(GeckoSession session, ButtonPrompt prompt) {
-        if (!canShowPrompts.getAsBoolean()) return GeckoResult.fromValue(prompt.dismiss());
+        if (!canPresentFor(session)) return GeckoResult.fromValue(prompt.dismiss());
         Pending request = begin(prompt);
         return show(request, builder(prompt.message)
             .setPositiveButton("OK", (dialog, which) -> finish(request, () -> prompt.confirm(ButtonPrompt.Type.POSITIVE)))
@@ -102,7 +132,7 @@ final class GeckoPromptController implements PromptDelegate {
     }
 
     @Override public GeckoResult<PromptResponse> onTextPrompt(GeckoSession session, TextPrompt prompt) {
-        if (!canShowPrompts.getAsBoolean()) return GeckoResult.fromValue(prompt.dismiss());
+        if (!canPresentFor(session)) return GeckoResult.fromValue(prompt.dismiss());
         Pending request = begin(prompt);
         EditText input = new EditText(activity);
         input.setText(prompt.defaultValue);
@@ -113,7 +143,7 @@ final class GeckoPromptController implements PromptDelegate {
     }
 
     @Override public GeckoResult<PromptResponse> onBeforeUnloadPrompt(GeckoSession session, BeforeUnloadPrompt prompt) {
-        if (!canShowPrompts.getAsBoolean()) return GeckoResult.fromValue(prompt.dismiss());
+        if (!canPresentFor(session)) return GeckoResult.fromValue(prompt.dismiss());
         Pending request = begin(prompt);
         return show(request, builder("Sair desta página? Alterações não salvas podem ser perdidas.")
             .setPositiveButton("Sair", (dialog, which) -> finish(request, () -> prompt.confirm(AllowOrDeny.ALLOW)))
@@ -121,7 +151,7 @@ final class GeckoPromptController implements PromptDelegate {
     }
 
     @Override public GeckoResult<PromptResponse> onRepostConfirmPrompt(GeckoSession session, RepostConfirmPrompt prompt) {
-        if (!canShowPrompts.getAsBoolean()) return GeckoResult.fromValue(prompt.dismiss());
+        if (!canPresentFor(session)) return GeckoResult.fromValue(prompt.dismiss());
         Pending request = begin(prompt);
         return show(request, builder("Reenviar os dados deste formulário? Isso pode repetir uma operação.")
             .setPositiveButton("Reenviar", (dialog, which) -> finish(request, () -> prompt.confirm(AllowOrDeny.ALLOW)))
@@ -129,7 +159,7 @@ final class GeckoPromptController implements PromptDelegate {
     }
 
     @Override public GeckoResult<PromptResponse> onFilePrompt(GeckoSession session, FilePrompt prompt) {
-        if (!canShowPrompts.getAsBoolean()) return GeckoResult.fromValue(prompt.dismiss());
+        if (!canPresentFor(session)) return GeckoResult.fromValue(prompt.dismiss());
         // Directory traversal and direct camera capture need separate, reviewed implementations.
         if (filePickerInFlight || prompt.type == FilePrompt.Type.FOLDER)
             return GeckoResult.fromValue(prompt.dismiss());
@@ -178,6 +208,9 @@ final class GeckoPromptController implements PromptDelegate {
 
     void close() {
         cancelPending();
-        session.setPromptDelegate(null);
+        for (GeckoSession s : attachedSessions) {
+            s.setPromptDelegate(null);
+        }
+        attachedSessions.clear();
     }
 }

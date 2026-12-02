@@ -44,7 +44,9 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private final WeakReference<Activity> activity;
     private final WebExtensionController controller;
     private final GeckoRuntime runtime;
-    private final GeckoSession browserSession;
+    private GeckoSession browserSession;
+    private final java.util.Set<GeckoSession> knownSessions =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private final Consumer<String> openPage;
     private final Map<String, WebExtension> registered = new LinkedHashMap<>();
     private final Map<String, WebExtension.Action> browserActions = new LinkedHashMap<>();
@@ -64,12 +66,37 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         activity = new WeakReference<>(owner);
         this.runtime = runtime;
         this.browserSession = browserSession;
+        if (browserSession != null) knownSessions.add(browserSession);
         this.openPage = openPage;
         controller = runtime.getWebExtensionController();
         controller.setPromptDelegate(this);
         controller.list().accept(extensions -> {
             if (!closed) for (WebExtension extension : extensions) attachExtension(extension);
         }, error -> android.util.Log.w("SnavExtensions", "Não foi possível carregar delegates de extensões", error));
+    }
+
+    void attachToSession(GeckoSession target) {
+        if (closed || target == null) return;
+        knownSessions.add(target);
+        for (WebExtension ext : registered.values()) {
+            target.getWebExtensionController().setActionDelegate(
+                ext, ext.metaData.enabled ? this : null);
+        }
+    }
+
+    void setActiveSession(GeckoSession target) {
+        if (closed || target == null) return;
+        browserSession = target;
+        attachToSession(target);
+        onPageChanged();
+    }
+
+    void detachSession(GeckoSession target) {
+        if (target == null) return;
+        knownSessions.remove(target);
+        for (WebExtension ext : registered.values()) {
+            target.getWebExtensionController().setActionDelegate(ext, null);
+        }
     }
 
     void setActive(boolean value) {
@@ -86,10 +113,13 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         denyPending();
         if (popupDialog != null) popupDialog.dismiss();
         for (WebExtension ext : registered.values()) {
-            browserSession.getWebExtensionController().setActionDelegate(ext, null);
+            for (GeckoSession s : knownSessions) {
+                s.getWebExtensionController().setActionDelegate(ext, null);
+            }
             ext.setActionDelegate(null);
             ext.setTabDelegate(null);
         }
+        knownSessions.clear();
         registered.clear();
         if (controller.getPromptDelegate() == this) controller.setPromptDelegate(null);
         worker.shutdown();
@@ -465,7 +495,9 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         if (closed || extension == null) return;
         registered.put(extension.id, extension);
         if (!extension.metaData.enabled) {
-            browserSession.getWebExtensionController().setActionDelegate(extension, null);
+            for (GeckoSession s : knownSessions) {
+                s.getWebExtensionController().setActionDelegate(extension, null);
+            }
             extension.setActionDelegate(null);
             removeActions(extension.id); return;
         }
@@ -473,13 +505,17 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         extension.setTabDelegate(new WebExtension.TabDelegate() {
             @Override public void onOpenOptionsPage(WebExtension source) { openOptionsPage(source); }
         });
-        browserSession.getWebExtensionController().setActionDelegate(extension, this);
+        for (GeckoSession s : knownSessions) {
+            s.getWebExtensionController().setActionDelegate(extension, this);
+        }
     }
 
     private void removeActions(String id) {
         WebExtension old = registered.remove(id);
         if (old != null) {
-            browserSession.getWebExtensionController().setActionDelegate(old, null);
+            for (GeckoSession s : knownSessions) {
+                s.getWebExtensionController().setActionDelegate(old, null);
+            }
             old.setActionDelegate(null);
             old.setTabDelegate(null);
         }
