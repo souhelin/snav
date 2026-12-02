@@ -19,6 +19,15 @@ public class BrowserImprovementsTest {
         assertFalse(ExtensionManager.isOwnOptionsPage(base, null));
     }
 
+    @Test public void directXpiLinksRequireSecureUserInitiatedNavigation() {
+        assertTrue(GeckoEngineController.isDirectExtensionLink(Uri.parse("https://addons.mozilla.org/downloads/test.XPI?src=search"), true));
+        assertFalse(GeckoEngineController.isDirectExtensionLink(Uri.parse("https://addons.mozilla.org/downloads/test.xpi"), false));
+        assertFalse(GeckoEngineController.isDirectExtensionLink(Uri.parse("http://addons.mozilla.org/test.xpi"), true));
+        assertFalse(GeckoEngineController.isDirectExtensionLink(Uri.parse("https://user@addons.mozilla.org/test.xpi"), true));
+        assertFalse(GeckoEngineController.isDirectExtensionLink(Uri.parse("https://addons.mozilla.org/download?file=test.xpi"), true));
+        assertFalse(GeckoEngineController.isDirectExtensionLink(null, true));
+    }
+
     @Test public void unsplashWallpaperCodeAndControlsAreCompletelyRemoved() {
         try {
             Class.forName("io.github.souhelin.snav.UnsplashWallpaperManager");

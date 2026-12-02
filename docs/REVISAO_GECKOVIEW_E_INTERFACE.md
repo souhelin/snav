@@ -1,5 +1,11 @@
 # Revisão do GeckoView e da interface — 26/11/2026
 
+> **Atualização:** esta revisão é um registro histórico. O código atual usa uma
+> `GeckoSession` por aba, possui controlador de tela cheia/PiP e registra o Snav
+> como candidato a navegador padrão. Os itens antigos abaixo sobre esses três
+> pontos não descrevem mais a versão atual. Consulte o [README](../README.md)
+> para o fluxo de navegador padrão; os testes históricos não validam mudanças posteriores.
+
 ## Identificador
 
 `namespace`, `applicationId`, pacotes Java/Kotlin, testes, nome XML da view

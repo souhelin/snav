@@ -73,6 +73,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private int geckoScrollY;
     private boolean activityStarted;
     private boolean activityResumed;
+    private String pendingExternalHttp;
+    private BottomSheetDialog externalLinkDialog;
+    private GeckoSession externalReturnSession;
+    private static final String STATE_EXTERNAL_RETURN = "snav_external_return";
+    private static final String STATE_EXTERNAL_HTTP = "snav_external_http";
+    private static final int REQUEST_DEFAULT_BROWSER = 6123;
     private boolean browserFullScreen;
     private GeckoFullScreenController fullScreenController;
     private BrowserToolbarController browserToolbar;
@@ -213,7 +219,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			if (tabBundles != null) {
 				for (Bundle item : tabBundles) {
 					GeckoSession.SessionState state = Build.VERSION.SDK_INT >= 33 ? item.getParcelable("state", GeckoSession.SessionState.class) : (GeckoSession.SessionState) item.getParcelable("state");
-					browserTabs.add(new BrowserTab(item.getString("title"), item.getString("url"), state));
+					BrowserTab tab = new BrowserTab(item.getString("title"), item.getString("url"), state);
+                    tab.desktopMode = item.getBoolean("desktop_mode", false);
+                    browserTabs.add(tab);
 				}
 				if (!browserTabs.isEmpty()) activeBrowserTab = Math.max(0, Math.min(_savedInstanceState.getInt(STATE_ACTIVE_TAB, 0), browserTabs.size() - 1));
 			}
@@ -228,7 +236,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
 		addDiagnosticMenuAction();
 		showPendingCrashReport();
-        if (getIntent() != null && getIntent().getBooleanExtra("snav_show_downloads", false)) {
+        if (_savedInstanceState != null && _savedInstanceState.getBoolean(STATE_EXTERNAL_RETURN, false)
+            && geckoEngine != null) externalReturnSession = geckoEngine.getSession();
+        if (_savedInstanceState == null) {
+            handleExternalWebIntent(getIntent());
+        } else {
+            String pendingHttp = _savedInstanceState.getString(STATE_EXTERNAL_HTTP);
+            if (pendingHttp != null) handleExternalWebIntent(new Intent(Intent.ACTION_VIEW, Uri.parse(pendingHttp)));
+        }
+        if (getIntent() != null && !Intent.ACTION_VIEW.equals(getIntent().getAction())
+            && getIntent().getBooleanExtra("snav_show_downloads", false)) {
             getIntent().removeExtra("snav_show_downloads");
             findViewById(R.id.snav_snackbar_host).post(this::showDownloadsBottomSheet);
         }
@@ -237,12 +254,77 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getBooleanExtra("snav_show_downloads", false)) {
+        handleExternalWebIntent(intent);
+        if (intent != null && !Intent.ACTION_VIEW.equals(intent.getAction())
+            && intent.getBooleanExtra("snav_show_downloads", false)) {
             intent.removeExtra("snav_show_downloads");
             showDownloadsBottomSheet();
         }
     }
 	
+    /** Only ordinary web links are accepted from exported ACTION_VIEW intents. */
+    static Uri externalWebUri(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return null;
+        Uri uri = intent.getData();
+        if (uri == null || !uri.isHierarchical()) return null;
+        String value = uri.toString();
+        try {
+            // Android Uri is permissive; reject malformed escapes, spaces and backslashes.
+            new java.net.URI(value);
+            String scheme = uri.getScheme();
+            if ((!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))
+                || uri.getHost() == null || uri.getHost().isEmpty() || uri.getUserInfo() != null) return null;
+            return uri.normalizeScheme();
+        } catch (java.net.URISyntaxException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private void handleExternalWebIntent(Intent intent) {
+        Uri uri = externalWebUri(intent);
+        if (uri == null) return;
+        if (externalLinkDialog != null) externalLinkDialog.dismiss();
+        externalLinkDialog = null;
+        pendingExternalHttp = null;
+        if (activePanel != null) activePanel.dismiss();
+        if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
+        if (isSearchScreenVisible()) closeSearchScreen(false);
+        if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
+        if ("http".equals(uri.getScheme())) {
+            pendingExternalHttp = uri.toString();
+            externalLinkDialog = showInsecureConnectionDialog(pendingExternalHttp, secureUrl -> {
+                pendingExternalHttp = null;
+                externalLinkDialog = null;
+                openExternalWebPage(secureUrl);
+            }, () -> { pendingExternalHttp = null; externalLinkDialog = null; });
+        } else {
+            openExternalWebPage(uri.toString());
+        }
+    }
+
+    private void openExternalWebPage(String url) {
+        if (!isSecureOrigin(url) || geckoEngine == null) return;
+        // Reuse an empty tab; otherwise preserve existing tabs when possible.
+        BrowserTab active = browserTabs.isEmpty() ? null : browserTabs.get(activeBrowserTab);
+        if (active != null && (active.url == null || "about:blank".equals(active.url))) {
+            active.url = url;
+            persistBrowserTabs();
+            loadUrlWithPrivacyHeaders(url);
+            showScreen(2);
+            vazio.setVisibility(View.GONE);
+        } else if (browserTabs.size() < 12) {
+            createBrowserTab(url);
+        } else {
+            // Never discard the requested link when the tab limit has been reached.
+            Toast.makeText(this, "Limite de abas atingido. Abrindo na aba atual.", Toast.LENGTH_SHORT).show();
+            exitReaderMode();
+            loadUrlWithPrivacyHeaders(url);
+            showScreen(2);
+            vazio.setVisibility(View.GONE);
+        }
+        externalReturnSession = geckoEngine.getSession();
+    }
+
 	/**
 	 * Android 15 enforces edge-to-edge for apps targeting SDK 35. In that mode
 	 * adjustResize alone may leave the content drawing behind the IME. Apply the
@@ -257,6 +339,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		GeckoSession geckoSession;
 		Bitmap thumbnail;
 		boolean readerable;
+        boolean desktopMode;
 		BrowserTab(String title, String url, GeckoSession.SessionState state) {
 			this.title = title;
 			this.url = url;
@@ -1278,6 +1361,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
 	@Override
 	protected void onSaveInstanceState(Bundle outState) {
+        if (pendingExternalHttp != null) outState.putString(STATE_EXTERNAL_HTTP, pendingExternalHttp);
+        if (geckoEngine != null && externalReturnSession != null
+            && externalReturnSession == geckoEngine.getSession()) {
+            outState.putBoolean(STATE_EXTERNAL_RETURN, true);
+        }
         if (tela1 != null && tela2 != null && tela3 != null) {
             outState.putInt("snav_visible_screen", tela3.getVisibility() == View.VISIBLE ? 3 : tela2.getVisibility() == View.VISIBLE ? 2 : 1);
             outState.putBoolean("snav_tools_from_browser", toolsOpenedFromBrowser);
@@ -1285,12 +1373,17 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		if (geckoEngine != null) {
 			geckoEngine.flushSessionState();
 			GeckoSession.SessionState state = geckoEngine.getSessionState();
-			if (state != null) outState.putParcelable(STATE_GECKO_SESSION, state);
 			String uri = geckoEngine.getCurrentUri();
+            // A fresh external navigation can be saved before Gecko reports its first location.
+            if (!browserTabs.isEmpty() && (uri == null || "about:blank".equals(uri))) {
+                String requested = browserTabs.get(activeBrowserTab).url;
+                if (isSecureOrigin(requested)) { uri = requested; state = null; }
+            }
+			if (state != null) outState.putParcelable(STATE_GECKO_SESSION, state);
 			if (uri != null) outState.putString(STATE_GECKO_URI, uri);
 			if (!browserTabs.isEmpty()) {
 				BrowserTab active = browserTabs.get(activeBrowserTab);
-				active.state = state == null ? geckoEngine.getSessionState() : new GeckoSession.SessionState(state);
+				active.state = state == null ? null : new GeckoSession.SessionState(state);
 				active.url = uri; active.title = currentPageTitle;
 				ArrayList<Bundle> tabBundles = new ArrayList<>();
 				for (BrowserTab tab : browserTabs) {
@@ -1302,6 +1395,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					Bundle item = new Bundle();
 					item.putString("title", tab.title);
 					item.putString("url", tab.url);
+                    item.putBoolean("desktop_mode", tab.desktopMode);
 					if (tab.state != null) item.putParcelable("state", tab.state);
 					tabBundles.add(item);
 				}
@@ -1329,6 +1423,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             fullScreenController.onActivityVisibilityChanged(true);
         }
         updateBrowserActivity();
+        updateDefaultBrowserStatus();
         if (extensionManager != null) {
             extensionManager.setActive(true);
             if (pendingExtensionFile != null) {
@@ -1398,6 +1493,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	@Override
 	protected void onDestroy() {
 		logDiagnostic("Ciclo de vida: onDestroy; isFinishing=" + isFinishing());
+        if (externalLinkDialog != null) externalLinkDialog.dismiss();
+        externalLinkDialog = null;
         if (geckoPrompts != null) geckoPrompts.close();
         if (browserToolbar != null) browserToolbar.cancel();
 		if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
@@ -2986,8 +3083,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 String url = item.optString("url", "");
                 if (!url.isEmpty() && !url.equals("about:blank")
                     && !url.startsWith("https://")) continue;
-                browserTabs.add(new BrowserTab(item.optString("title", "Nova aba"),
-                    url.isEmpty() ? null : url, null));
+                BrowserTab tab = new BrowserTab(item.optString("title", "Nova aba"),
+                    url.isEmpty() ? null : url, null);
+                tab.desktopMode = item.optBoolean("desktop_mode", false);
+                browserTabs.add(tab);
             }
             if (!browserTabs.isEmpty()) activeBrowserTab = Math.max(0,
                 Math.min(Dados.getInt("browser_active_tab_v1", 0), browserTabs.size() - 1));
@@ -3005,6 +3104,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             try {
                 item.put("title", tab.title == null ? "Nova aba" : tab.title);
                 item.put("url", tab.url == null ? "" : tab.url);
+                item.put("desktop_mode", tab.desktopMode);
                 saved.put(item);
             } catch (JSONException ignored) {}
         }
@@ -3187,6 +3287,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             newlyCreatedSession = true;
         }
         geckoEngine.selectSession(target.geckoSession);
+        geckoEngine.setDesktopMode(target.desktopMode);
         if (geckoPrompts != null) geckoPrompts.setActiveSession(target.geckoSession);
         if (extensionManager != null) extensionManager.setActiveSession(target.geckoSession);
 
@@ -3259,6 +3360,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             only.state = null;
             only.thumbnail = null;
             only.readerable = false;
+            only.desktopMode = false;
             currentPageTitle = null;
             activeBrowserTab = 0;
             if (geckoEngine != null) {
@@ -3455,6 +3557,54 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 });
             addMenuCardDivider(pageCard, dividerColor);
 
+            final BrowserTab currentTab = browserTabs.isEmpty() ? null : browserTabs.get(activeBrowserTab);
+            final GeckoSession currentSession = geckoEngine == null ? null : geckoEngine.getSession();
+            LinearLayout desktopRow = new LinearLayout(this);
+            desktopRow.setOrientation(LinearLayout.HORIZONTAL);
+            desktopRow.setGravity(Gravity.CENTER_VERTICAL);
+            desktopRow.setMinimumHeight(dp(52));
+            desktopRow.setPadding(dp(16), dp(2), dp(16), dp(2));
+            ImageView desktopIcon = new ImageView(this);
+            desktopIcon.setImageResource(R.drawable.ms_desktop_windows);
+            desktopIcon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+            desktopIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            desktopRow.addView(desktopIcon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            MaterialSwitch desktopSwitch = new MaterialSwitch(this);
+            desktopSwitch.setText("Site de computador");
+            desktopSwitch.setTextSize(15);
+            desktopSwitch.setTextColor(onSurfaceColor);
+            desktopSwitch.setMinHeight(dp(48));
+            desktopSwitch.setChecked(currentTab != null && currentTab.desktopMode);
+            desktopSwitch.setEnabled(pageAvailable && currentTab != null && currentSession != null);
+            if (!desktopSwitch.isEnabled()) {
+                desktopRow.setAlpha(0.38f);
+                desktopSwitch.setContentDescription("Site de computador. Abra uma página para usar esta ação");
+            }
+            LinearLayout.LayoutParams desktopParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            desktopParams.setMarginStart(dp(16));
+            desktopRow.addView(desktopSwitch, desktopParams);
+            pageCard.addView(desktopRow, new LinearLayout.LayoutParams(-1, -2));
+            desktopSwitch.setOnCheckedChangeListener((button, checked) -> {
+                if (!hasPageForActions() || geckoEngine == null || currentUrl == null
+                    || currentSession != geckoEngine.getSession() || browserTabs.isEmpty()
+                    || activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()
+                    || currentTab != browserTabs.get(activeBrowserTab)
+                    || !currentUrl.equals(geckoEngine.getCurrentUri())) {
+                    // Ignore a stale menu instead of changing the wrong tab or page.
+                    button.setOnCheckedChangeListener(null);
+                    button.setChecked(currentTab != null && currentTab.desktopMode);
+                    sheet.dismiss();
+                    return;
+                }
+                currentTab.desktopMode = checked;
+                geckoEngine.setDesktopMode(checked);
+                persistBrowserTabs();
+                sheet.dismiss();
+                // Fetch the version for the new user agent even when a site omits Vary.
+                geckoEngine.reloadBypassingCache();
+            });
+            addMenuCardDivider(pageCard, dividerColor);
+
             final int enabledExtCount = extensionManager == null ? 0 : extensionManager.enabledCount();
             final String extSubtitle = enabledExtCount == 0
                 ? "Gerenciar complementos"
@@ -3588,8 +3738,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
                     sheet.dismiss();
                     if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
-                    Intent external = new Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl));
-                    try { startActivity(external); }
+                    Intent external = new Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl))
+                        .addCategory(Intent.CATEGORY_BROWSABLE);
+                    Intent chooser = Intent.createChooser(external, "Abrir em outro navegador");
+                    chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                        new ComponentName[] { getComponentName() });
+                    try { startActivity(chooser); }
                     catch (ActivityNotFoundException error) { Toast.makeText(MainActivity.this, "Nenhum navegador disponível", Toast.LENGTH_SHORT).show(); }
                 });
             pageCard.addView(maisExpanded, new LinearLayout.LayoutParams(-1, -2));
@@ -3932,6 +4086,49 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         LinearLayout tools = findViewById(R.id.linear33);
         addToolDestination(tools, findViewById(R.id.tools_appearance), "Aparência");
         addToolDestination(tools, findViewById(R.id.tools_privacy), "Privacidade e conteúdo");
+        findViewById(R.id.button_default_browser).setOnClickListener(v -> requestDefaultBrowser());
+        updateDefaultBrowserStatus();
+    }
+
+    private boolean isDefaultBrowser() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            android.app.role.RoleManager roles = getSystemService(android.app.role.RoleManager.class);
+            if (roles != null && roles.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER)) {
+                return roles.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER);
+            }
+        }
+        Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse("http://example.com/"))
+            .addCategory(Intent.CATEGORY_BROWSABLE);
+        android.content.pm.ResolveInfo resolved = getPackageManager().resolveActivity(
+            probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+        return resolved != null && resolved.activityInfo != null
+            && getPackageName().equals(resolved.activityInfo.packageName);
+    }
+
+    private void updateDefaultBrowserStatus() {
+        TextView status = findViewById(R.id.default_browser_status);
+        MaterialButton button = findViewById(R.id.button_default_browser);
+        if (status == null || button == null) return;
+        boolean selected = isDefaultBrowser();
+        status.setText(selected ? "O Snav é o navegador padrão deste dispositivo."
+            : "O Snav não está definido como navegador padrão.");
+        button.setText(selected ? "Alterar navegador padrão" : "Definir navegador padrão");
+    }
+
+    private void requestDefaultBrowser() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29 && !isDefaultBrowser()) {
+                android.app.role.RoleManager roles = getSystemService(android.app.role.RoleManager.class);
+                if (roles != null && roles.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER)) {
+                    startActivityForResult(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_BROWSER), REQUEST_DEFAULT_BROWSER);
+                    return;
+                }
+            }
+            // Android 8/9 and devices without the browser role use system settings.
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, "Abra as configurações do Android para escolher o navegador padrão.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void addToolDestination(LinearLayout parent, LinearLayout contents, String title) {
@@ -5975,12 +6172,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (geckoPrompts != null && geckoPrompts.onActivityResult(requestCode, resultCode, data)) return;
-        if (resultCode != RESULT_OK || data == null || data.getData() == null || browserLibraryStore == null) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (requestCode == ExtensionManager.REQUEST_XPI) {
             pendingExtensionFile = uri;
             return;
         }
+        if (browserLibraryStore == null) return;
         try {
             if (requestCode == REQUEST_IMPORT_BOOKMARKS) {
                 StringBuilder html = new StringBuilder();
@@ -6341,7 +6539,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		}
 	}
 
-					private void showSnavDecisionSheet(String titleText, String messageText,
+					private BottomSheetDialog showSnavDecisionSheet(String titleText, String messageText,
 		String positiveText, String negativeText, final Runnable positiveAction,
 		final Runnable negativeAction) {
 		final BottomSheetDialog sheet = new BottomSheetDialog(this);
@@ -6427,29 +6625,38 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		sheet.show();
 		sheet.getBehavior().setState(BottomSheetBehavior.STATE_EXPANDED);
 		sheet.getBehavior().setSkipCollapsed(true);
+        return sheet;
 	}
 
 	private int dp(float value) {
 		return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
 	}
 
-		private void showInsecureConnectionDialog(final String url) {
+	private void showInsecureConnectionDialog(final String url) {
+        showInsecureConnectionDialog(url, secureUrl -> {
+            loadUrlWithPrivacyHeaders(secureUrl);
+            showScreen(2);
+            vazio.setVisibility(View.GONE);
+        }, null);
+    }
+
+    private BottomSheetDialog showInsecureConnectionDialog(final String url,
+            java.util.function.Consumer<String> onAccept, Runnable onCancel) {
 		final Uri parsed = Uri.parse(url);
-		if (parsed.getHost() == null || parsed.getUserInfo() != null) return;
+		if (parsed.getHost() == null || parsed.getUserInfo() != null) return null;
 		final String host = parsed.getHost();
 		Uri.Builder secureBuilder = parsed.buildUpon().scheme("https");
-		if (parsed.getUserInfo() != null || parsed.getHost() == null) return;
 		if (parsed.getPort() == 80) {
 			String authority = parsed.getEncodedAuthority();
 			int portSeparator = authority == null ? -1 : authority.lastIndexOf(':');
 			if (portSeparator > 0) secureBuilder.encodedAuthority(authority.substring(0, portSeparator));
 		}
 		final String secureUrl = secureBuilder.build().toString();
-		showSnavDecisionSheet("HTTP bloqueado",
+		return showSnavDecisionSheet("HTTP bloqueado",
 			"A conexão com " + host + " não é criptografada. O Snav permite apenas conexões HTTPS. Tentar abrir a versão segura?",
 			"Tentar HTTPS", "Cancelar", new Runnable() {
-				@Override public void run() { loadUrlWithPrivacyHeaders(secureUrl); showScreen(2); vazio.setVisibility(View.GONE); }
-			}, null);
+				@Override public void run() { onAccept.accept(secureUrl); }
+			}, onCancel);
 	}
 
 
@@ -7189,6 +7396,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			geckoEngine.goBack();
 			return;
 		}
+        if (geckoEngine != null && externalReturnSession != null
+            && externalReturnSession == geckoEngine.getSession()) {
+            externalReturnSession = null;
+            finish();
+            return;
+        }
         showScreen(1);
 		toque++;
 		if (toque == 1) {
@@ -7448,6 +7661,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         updateBrowserActivity();
         if (browserTabs.isEmpty()) browserTabs.add(new BrowserTab("Nova aba", pendingRestoreUri, null));
         browserTabs.get(activeBrowserTab).geckoSession = geckoEngine.getSession();
+        // Apply the restored mode before Gecko restores or loads the selected tab.
+        geckoEngine.setDesktopMode(browserTabs.get(activeBrowserTab).desktopMode);
         persistBrowserTabs();
         updateTabCounter();
         if (pendingSessionState != null) {

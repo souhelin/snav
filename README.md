@@ -4,17 +4,24 @@ Um navegador para Android com foco em navegação simples, privacidade e uma int
 
 ![Logo do Snav](image/logo.png)
 
+> [!WARNING]
+> **O Snav ainda está em desenvolvimento.** O projeto não está concluído e nem todas as funcionalidades estão prontas. Por isso, podem existir bugs, falhas e comportamentos inesperados. Use sabendo que ainda é uma versão em desenvolvimento.
 
-## Aviso sobre o desenvolvimento
+## Sobre o desenvolvimento
 
-O Snav ainda está em desenvolvimento. O projeto não está concluído e algumas partes podem estar incompletas, mudar ou apresentar problemas. Por isso, podem ocorrer erros e comportamentos inesperados durante o uso.
+O Snav parte de um projeto que comecei há alguns anos e que estou retomando e desenvolvendo novamente. Atualmente, utilizo ferramentas de inteligência artificial como apoio no desenvolvimento. Ainda assim, reviso as alterações e verifico o que foi produzido para avaliar se está correto e se faz sentido para o projeto. Isso não garante que tudo esteja livre de erros.
 
-Este projeto começou a partir de uma versão que desenvolvi há alguns anos e que estou retomando agora. Atualmente, uso ferramentas de inteligência artificial como auxílio no desenvolvimento. Ainda reviso as alterações e verifico se fazem sentido e se estão corretas, mas isso não garante que tudo esteja livre de erros.
-
-A manutenção é feita somente por mim, como hobby e no meu tempo livre. Por isso, a frequência das atualizações pode variar: em alguns períodos haverá mudanças frequentes; em outros, elas podem demorar ou não acontecer, inclusive por limitações de tempo e recursos.
-
+A manutenção é feita somente por mim, como um projeto pessoal e de hobby. Tento manter o projeto em evolução, mas a frequência das atualizações pode variar: algumas podem sair em intervalos curtos, enquanto outras podem demorar ou não acontecer por um período, dependendo do tempo e das limitações que tenho.
 
 > A documentação descreve o código desta branch. Isso não significa que todos os recursos estejam disponíveis em uma versão distribuída do aplicativo.
+
+## Princípios do projeto
+
+- Preservar a identidade visual original do Snav.
+- Usar Material Design 3 sem excesso de componentes.
+- Priorizar estabilidade, segurança, privacidade e desempenho.
+- Evitar dependências desnecessárias.
+- Manter compatibilidade com a arquitetura Android nativa existente.
 
 ## Visão geral
 
@@ -34,22 +41,29 @@ Veja [cores e mensagens](docs/MATERIAL_COLOR_E_SNACKBAR.md) para os detalhes da 
 ## Navegação
 
 - Pesquise ou abra endereços pela tela de pesquisa.
-- Acesse abas, favoritos, histórico e downloads pelo menu. As abas compartilham uma sessão Gecko, o que limita o isolamento entre elas e a integração com extensões.
+- Acesse abas, favoritos, histórico e downloads pelo menu. Cada aba usa uma sessão Gecko independente; a integração de abas com extensões ainda é limitada.
 - A tela inicial exibe até quatro atalhos fixados e quatro páginas recentes. Os atalhos podem ser editados e gerenciados.
 - Puxe a página para baixo a partir do topo para tentar atualizá-la. O gesto depende da resposta do Gecko e pode ser rejeitado para evitar atualizações acidentais. Em páginas curtas, sem rolagem, o gesto não funcionou no emulador testado; nesse caso, use a opção de recarregar no menu. Consulte [atualização por arrasto](docs/PULL_TO_REFRESH.md).
 - Consulte informações do site e use o modo de leitura ou a tradução quando estiverem disponíveis. O resultado depende da página e dos serviços envolvidos.
+- No menu de três pontos, ative **Site de computador** para solicitar a versão para desktop e usar um viewport mais amplo. A página é recarregada; a escolha fica na aba atual, inclusive após restaurá-la. Alguns sites ainda podem exibir a versão móvel.
 
 As correções de interface, permissões e lacunas conhecidas da integração estão registradas na [revisão do GeckoView](docs/REVISAO_GECKOVIEW_E_INTERFACE.md).
 
 ## Extensões
 
-Em **Ferramentas > Extensões**, o gerenciador permite pesquisar no catálogo da Mozilla e instalar arquivos XPI por HTTPS ou pelo seletor de arquivos. O download e a instalação pedem confirmação. O GeckoView verifica o pacote e sua assinatura.
+Em **Ferramentas > Extensões**, o gerenciador nativo abre o catálogo da Mozilla em uma aba para pesquisar extensões e também permite selecionar um arquivo XPI. Links diretos HTTPS para arquivos `.xpi` podem iniciar a instalação com confirmação. O GeckoView verifica o pacote e sua assinatura; a disponibilidade do botão de instalação no site depende da compatibilidade indicada pela Mozilla e do comportamento do próprio site.
 
-A tela também oferece controles para ativar, desativar, atualizar e remover extensões, além de revogar permissões opcionais.
+A tela também oferece controles para ativar, desativar, atualizar e remover extensões, além de revogar permissões opcionais. Quando a extensão está ativada e fornece uma página de opções válida, suas configurações podem ser abertas pelo gerenciador.
 
 A instalação de uma extensão não garante compatibilidade. A integração com abas e menus de contexto é limitada, e o Snav não oferece um canal genérico de mensagens nativas para extensões de terceiros. O suporte a cada extensão e às suas APIs depende do GeckoView e do que o aplicativo implementa.
 
 Consulte [extensões no GeckoView](docs/EXTENSOES_GECKOVIEW.md) para conhecer os detalhes, limites e orientações de desenvolvimento.
+
+## Navegador padrão
+
+Em **Ferramentas > Navegador padrão**, toque em **Definir navegador padrão** e confirme a escolha no Android. No Android 8 e 9, a opção abre as configurações de aplicativos padrão do sistema. A escolha pode ser alterada a qualquer momento; o estado exibido é atualizado ao voltar ao Snav.
+
+Links web recebidos de outros aplicativos abrem no Snav quando ele for escolhido pelo Android. Uma aba vazia é reutilizada; caso contrário, o link abre em uma nova aba quando houver espaço. Ao atingir o limite de 12 abas, o link é aberto na aba atual. Endereços HTTP continuam bloqueados: o Snav pergunta se deve tentar a versão HTTPS. Ao voltar de um link externo, o Snav percorre o histórico da página e, ao chegar ao início, fecha a Activity para retornar ao aplicativo anterior. O Android pode direcionar links de determinados sites diretamente para seus respectivos aplicativos, de acordo com as configurações de links do dispositivo.
 
 ## Privacidade e segurança
 
@@ -135,6 +149,6 @@ Sem todas as variáveis, o projeto pode gerar uma release não assinada para val
 
 ## Documentação do projeto
 
-Antes de contribuir, leia [AGENTS.md](AGENTS.md) e [WRITING_STYLE.md](WRITING_STYLE.md). Consulte também o [histórico de alterações](CHANGELOG.md). Resultados registrados no changelog se referem às versões e aos testes indicados em cada entrada.
+Antes de contribuir, leia [AGENTS.md](AGENTS.md). Consulte também o [histórico de alterações](CHANGELOG.md). Resultados registrados no changelog se referem às versões e aos testes indicados em cada entrada.
 
 O código do Snav está sob a [licença MIT](LICENSE). A documentação dos recursos e as dependências podem ter licenças próprias.
