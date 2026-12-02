@@ -57,6 +57,8 @@ public final class GeckoEngineController {
     private static final class TabSessionState {
         String currentUri;
         String loadingUri;
+        // Gecko can report the initial blank document after a real load was requested.
+        boolean awaitingInitialLocation;
         String title;
         boolean pageLoading;
         int progress;
@@ -471,6 +473,8 @@ public final class GeckoEngineController {
             ) {
                 TabSessionState state = sessions.get(currentSession);
                 if (closed || state == null) return;
+                if (state.awaitingInitialLocation && "about:blank".equals(uri)) return;
+                if (uri != null && !"about:blank".equals(uri)) state.awaitingInitialLocation = false;
                 if (uri != null && !uri.equals(state.currentUri)) {
                     state.readerable = false;
                 }
@@ -716,6 +720,8 @@ public final class GeckoEngineController {
         loadingUri = uri;
         TabSessionState state = sessions.get(session);
         if (state != null) {
+            state.awaitingInitialLocation = https
+                && (state.currentUri == null || "about:blank".equals(state.currentUri));
             state.loadingUri = uri;
             state.readerable = false;
         }
@@ -751,7 +757,12 @@ public final class GeckoEngineController {
     public void exitFullScreen() { ensureOpen(); session.exitFullScreen(); }
     public boolean isMediaPlaying() { return mediaPlaying; }
     public void reload() { ensureOpen(); session.reload(); }
-    public void stop() { ensureOpen(); session.stop(); }
+    public void stop() {
+        ensureOpen();
+        TabSessionState state = sessions.get(session);
+        if (state != null) state.awaitingInitialLocation = false;
+        session.stop();
+    }
     public void goBack() { ensureOpen(); if (canGoBack) session.goBack(); }
     public void goForward() { ensureOpen(); if (canGoForward) session.goForward(); }
     public void setActive(boolean active) {
@@ -900,6 +911,7 @@ public final class GeckoEngineController {
             canGoForward = false;
             if (state != null) {
                 state.sessionState = null;
+                state.awaitingInitialLocation = false;
                 state.currentUri = "about:blank";
                 state.loadingUri = "about:blank";
                 state.canGoBack = false;

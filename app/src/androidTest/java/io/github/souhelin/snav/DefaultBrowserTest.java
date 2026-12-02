@@ -64,6 +64,12 @@ public class DefaultBrowserTest {
         return (List<?>) field(activity, "browserTabs");
     }
 
+    private static void assertBlankTab(Object tab) {
+        Object url = field(tab, "url");
+        assertTrue("A aba deve estar vazia, mas está em " + url,
+            url == null || "about:blank".equals(url));
+    }
+
     private static View findText(View view, String text) {
         if (view instanceof TextView && text.contentEquals(((TextView) view).getText())) return view;
         if (view instanceof ViewGroup) {
@@ -112,11 +118,50 @@ public class DefaultBrowserTest {
         }
     }
 
+    @Test public void initialBlankCallbackDoesNotOverwriteExternalNavigation() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                activity.onNewIntent(link("https://example.com/requested"));
+                GeckoEngineController engine = (GeckoEngineController) field(activity, "geckoEngine");
+                org.mozilla.geckoview.GeckoSession session = engine.getSession();
+                session.getNavigationDelegate().onLocationChange(
+                    session, "about:blank", java.util.Collections.emptyList(), false);
+                assertEquals("https://example.com/requested", field(tabs(activity).get(0), "url"));
+                session.getNavigationDelegate().onLocationChange(
+                    session, "https://example.com/requested", java.util.Collections.emptyList(), false);
+                assertEquals("https://example.com/requested", field(tabs(activity).get(0), "url"));
+                // Once a real location has arrived, a subsequent blank is not suppressed.
+                session.getNavigationDelegate().onLocationChange(
+                    session, "about:blank", java.util.Collections.emptyList(), false);
+                assertEquals("about:blank", field(tabs(activity).get(0), "url"));
+            });
+        }
+    }
+
+    @Test public void pendingExternalLinkIsSavedBeforeGeckoReportsItsLocation() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                activity.onNewIntent(link("https://example.com/requested"));
+                GeckoEngineController engine = (GeckoEngineController) field(activity, "geckoEngine");
+                org.mozilla.geckoview.GeckoSession session = engine.getSession();
+                session.getNavigationDelegate().onLocationChange(
+                    session, "about:blank", java.util.Collections.emptyList(), false);
+                assertEquals("https://example.com/requested", field(tabs(activity).get(0), "url"));
+                assertSame(session, field(activity, "externalReturnSession"));
+            });
+            scenario.recreate();
+            scenario.onActivity(activity -> {
+                assertEquals("https://example.com/requested", field(tabs(activity).get(0), "url"));
+                assertNotNull(field(activity, "externalReturnSession"));
+            });
+        }
+    }
+
     @Test public void httpRequiresConsentAndRestoresPendingPrompt() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(link("http://example.com:80/path?q=1"))) {
             scenario.onActivity(activity -> {
                 assertEquals("http://example.com:80/path?q=1", field(activity, "pendingExternalHttp"));
-                assertNull(field(tabs(activity).get(0), "url"));
+                assertBlankTab(tabs(activity).get(0));
             });
             scenario.recreate();
             scenario.onActivity(activity -> {
@@ -139,7 +184,7 @@ public class DefaultBrowserTest {
                 assertNotNull(cancel);
                 cancel.performClick();
                 assertNull(field(activity, "pendingExternalHttp"));
-                assertNull(field(tabs(activity).get(0), "url"));
+                assertBlankTab(tabs(activity).get(0));
             });
         }
     }
@@ -171,9 +216,9 @@ public class DefaultBrowserTest {
     @Test public void explicitUnsupportedLinksDoNotNavigate() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(link("file:///etc/passwd"))) {
             scenario.onActivity(activity -> {
-                assertNull(field(tabs(activity).get(0), "url"));
+                assertBlankTab(tabs(activity).get(0));
                 activity.onNewIntent(link("https://user@example.com/"));
-                assertNull(field(tabs(activity).get(0), "url"));
+                assertBlankTab(tabs(activity).get(0));
                 assertNull(field(activity, "externalReturnSession"));
             });
         }

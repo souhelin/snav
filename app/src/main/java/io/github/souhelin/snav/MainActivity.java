@@ -1358,6 +1358,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
 	@Override
 	protected void onSaveInstanceState(Bundle outState) {
+        if (pendingExternalHttp != null) outState.putString(STATE_EXTERNAL_HTTP, pendingExternalHttp);
+        if (geckoEngine != null && externalReturnSession != null
+            && externalReturnSession == geckoEngine.getSession()) {
+            outState.putBoolean(STATE_EXTERNAL_RETURN, true);
+        }
         if (tela1 != null && tela2 != null && tela3 != null) {
             outState.putInt("snav_visible_screen", tela3.getVisibility() == View.VISIBLE ? 3 : tela2.getVisibility() == View.VISIBLE ? 2 : 1);
             outState.putBoolean("snav_tools_from_browser", toolsOpenedFromBrowser);
