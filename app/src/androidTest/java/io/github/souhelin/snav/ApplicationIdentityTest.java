@@ -21,4 +21,18 @@ public class ApplicationIdentityTest {
             });
         }
     }
+    @Test public void engineClipboardAndImageProvidersRequireExplicitUriGrants() {
+        android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        android.content.pm.PackageManager packages = context.getPackageManager();
+        String[] authorities = {context.getPackageName() + ".clipboard", context.getPackageName() + ".fileprovider"};
+        String[] classes = {"org.mozilla.gecko.GeckoClipboardContentProvider", "androidx.core.content.FileProvider"};
+        for (int i = 0; i < authorities.length; i++) {
+            android.content.pm.ProviderInfo provider = packages.resolveContentProvider(authorities[i], 0);
+            assertNotNull(authorities[i], provider);
+            assertEquals(classes[i], provider.name);
+            org.junit.Assert.assertFalse(authorities[i], provider.exported);
+            org.junit.Assert.assertTrue(authorities[i], provider.grantUriPermissions);
+        }
+    }
+
 }

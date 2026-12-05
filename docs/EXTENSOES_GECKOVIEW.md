@@ -1,6 +1,6 @@
 # Extensões no GeckoView
 
-O Snav usa `org.mozilla.geckoview:geckoview:160.0.20261116130455` e um
+O Snav usa `org.mozilla.geckoview:geckoview:161.0.20261130185826` e um
 `GeckoRuntime` compartilhado. O gerenciador utiliza `WebExtensionController`
 para instalar, listar, ativar, desativar, atualizar e desinstalar. O Gecko é a
 fonte de verdade para instalações persistentes, versões e permissões. O Snav
@@ -63,5 +63,5 @@ Referências oficiais: [WebExtensions no GeckoView](https://firefox-source-docs.
 [WebExtensionController da linha Firefox 160](https://github.com/mozilla-firefox/firefox/blob/2887d9de1f69/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/WebExtensionController.java),
 [Catálogo de extensões Mozilla](https://addons.mozilla.org/pt-BR/firefox/extensions/) e
 [documentação WebExtensions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions).
-A referência de código é a tag `FIREFOX_160_0_RELEASE`, não o artefato binário
-exato `160.0.20261116130455`.
+A referência de código revisada é a tag `FIREFOX_161_0_RELEASE`, não o artefato binário
+exato `161.0.20261130185826`.

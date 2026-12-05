@@ -13,7 +13,6 @@ class SnackbarPolicyTest(unittest.TestCase):
             if path.suffix not in {".java", ".kt"}:
                 continue
             source = path.read_text()
-            # Legacy CustomToast method names are compatibility wrappers, not platform usage.
             self.assertIsNone(re.search(r"\bToast\s*\.|android\.widget\.Toast\b", source), str(path))
 
     def test_snackbar_creation_is_centralized(self):
@@ -22,11 +21,17 @@ class SnackbarPolicyTest(unittest.TestCase):
                 continue
             self.assertIsNone(re.search(r"\bSnackbar\s*\.\s*make\s*\(", path.read_text()), str(path))
 
-    def test_legacy_helpers_delegate_instead_of_creating_windows(self):
-        source = (SOURCES / "java/io/github/souhelin/snav/SketchwareUtil.java").read_text()
-        self.assertIn("SnavSnackbar.show(_context, _s,", source)
+    def test_feedback_does_not_create_overlay_windows(self):
+        source = (SOURCES / "java/io/github/souhelin/snav/SnavSnackbar.java").read_text()
         self.assertNotIn("SYSTEM_ALERT_WINDOW", source)
         self.assertNotIn("WindowManager.LayoutParams", source)
+
+    def test_retired_scaffolding_has_no_runtime_references(self):
+        for name in ("SketchwareUtil", "FileUtil"):
+            self.assertFalse((SOURCES / f"java/io/github/souhelin/snav/{name}.java").exists())
+            for path in SOURCES.rglob("*"):
+                if path.suffix in {".java", ".kt", ".xml"}:
+                    self.assertIsNone(re.search(rf"\b{name}\b", path.read_text()), str(path))
 
 
 if __name__ == "__main__":

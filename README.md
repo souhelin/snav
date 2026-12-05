@@ -96,7 +96,7 @@ Veja [detalhes do ícone temático](docs/THEMED_APP_ICON.md).
 | Interface | Android Views/XML e Compose Material 3 na atualização por arrasto |
 | Android Gradle Plugin | 9.1.1 |
 | Gradle | 9.3.1 |
-| GeckoView | 160.0.20261116130455 |
+| GeckoView | 161.0.20261130185826 |
 | Identificador do aplicativo | `io.github.souhelin.snav` |
 | ABIs de distribuição | ARM64 e ARMv7 |
 
@@ -104,10 +104,9 @@ A mudança do identificador faz o Android tratar esta versão como um aplicativo
 
 ### Ambiente
 
-O repositório não inclui Gradle Wrapper. Antes de compilar, instale:
+O repositório inclui Gradle Wrapper 9.3.1 com checksum da distribuição. Antes de compilar, instale:
 
 - JDK 17.
-- Gradle 9.3.1.
 - Android SDK 37.
 - Android Build Tools 36.0.0.
 
@@ -116,13 +115,13 @@ O repositório não inclui Gradle Wrapper. Antes de compilar, instale:
 Para executar os testes unitários e gerar uma build de depuração:
 
 ```bash
-gradle :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
 Para executar os testes instrumentados em um emulador x86_64 conectado:
 
 ```bash
-gradle -PsnavEmulatorTest=true :app:connectedDebugAndroidTest
+./gradlew -PsnavEmulatorTest=true :app:connectedDebugAndroidTest
 ```
 
 A propriedade seleciona x86_64 para o emulador. As compilações normais continuam usando as ABIs de distribuição. Execute os testes instrumentados em uma instalação isolada: os testes de extensões instalam e removem pacotes de teste.
@@ -134,7 +133,7 @@ O workflow [Android PR verification](.github/workflows/android-pr-verify.yml) ex
 Para gerar um Android App Bundle (AAB) com as ABIs de distribuição:
 
 ```bash
-gradle -PsnavBuildBundle=true :app:bundleRelease
+./gradlew -PsnavBuildBundle=true :app:bundleRelease
 ```
 
 Essa propriedade mantém os arquivos intermediários do AAB separados dos APKs por arquitetura.
@@ -142,7 +141,7 @@ Essa propriedade mantém os arquivos intermediários do AAB separados dos APKs p
 Para gerar uma release assinada, configure as variáveis de ambiente `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`, e execute:
 
 ```bash
-gradle :app:assembleRelease
+./gradlew :app:assembleRelease
 ```
 
 Sem todas as variáveis, o projeto pode gerar uma release não assinada para validar o build. Não compartilhe chaves ou senhas. O [workflow de release](.github/workflows/android-release.yml) descreve a configuração de CI, quando disponível.

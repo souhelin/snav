@@ -55,9 +55,10 @@ utilizada para reescrever o app.
   Sem janela em primeiro plano, a mensagem não é exibida; Snackbar não é uma
   notificação do sistema. As notificações já existentes de downloads não foram
   removidas ou substituídas por esse mecanismo.
-- Os nomes legados `CustomToast` e `CustomToastWithIcon` permanecem apenas como
-  wrappers depreciados para evitar quebra de chamadas. Não criam Toast nem
-  personalizam posição, cor ou ícone: agora seguem a apresentação MD3 comum.
+- A auditoria de 05/12/2026 removeu os wrappers de feedback antigos, sem
+  consumidores em produção. Os testes agora exercitam diretamente `SnavSnackbar`
+  e `MainActivity.showFeedback`, preservando a cobertura de ContextWrapper,
+  Application context, thread de trabalho e ciclo de vida.
 - Diálogos de confirmação, permissões, alertas HTTPS e revisões de instalação
   continuam sendo diálogos. Um Snackbar informativo não concede permissões,
   inicia downloads automaticamente ou substitui uma decisão de segurança.

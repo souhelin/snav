@@ -48,7 +48,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug > "$RUNNER_TEMP/gradle-check.log" 2>&1
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug > "$RUNNER_TEMP/gradle-check.log" 2>&1
           result=$?
           tail -100 "$RUNNER_TEMP/gradle-check.log"
           if [ "$result" -ne 0 ]; then

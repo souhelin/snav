@@ -37,24 +37,19 @@ public class SnackbarFeedbackTest {
         assertTrue("Snackbar não encontrado na janela esperada: " + expected, found.get());
     }
 
-    @Test public void legacyHelpersAndApplicationContextUseSnackbarOnMainThread() throws Exception {
+    @Test public void activityThemedAndApplicationContextsUseSnackbarOnMainThread() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            scenario.onActivity(activity -> activity.showMessage("Mensagem da Activity"));
+            scenario.onActivity(activity -> activity.showFeedback("Mensagem da Activity", Snackbar.LENGTH_SHORT));
             awaitMessage(scenario, null, "Mensagem da Activity");
-            scenario.onActivity(activity -> SketchwareUtil.showMessage(
-                new ContextThemeWrapper(activity, R.style.AppTheme), "Contexto com tema"));
+            scenario.onActivity(activity -> SnavSnackbar.show(
+                new ContextThemeWrapper(activity, R.style.AppTheme), "Contexto com tema", Snackbar.LENGTH_SHORT));
             awaitMessage(scenario, null, "Contexto com tema");
             Context application = InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext();
-            Thread worker = new Thread(() -> SketchwareUtil.showMessage(application, "Operação concluída"));
+            Thread worker = new Thread(() -> SnavSnackbar.show(application, "Operação concluída", Snackbar.LENGTH_SHORT));
             worker.start();
             worker.join(5000);
             assertFalse(worker.isAlive());
             awaitMessage(scenario, null, "Operação concluída");
-            scenario.onActivity(activity -> SketchwareUtil.CustomToast(activity, "Utilitário legado", 0, 12, 0, 0, 1));
-            awaitMessage(scenario, null, "Utilitário legado");
-            scenario.onActivity(activity -> SketchwareUtil.CustomToastWithIcon(activity, "Utilitário com ícone legado",
-                0, 12, 0, 0, 1, R.drawable.ms_check));
-            awaitMessage(scenario, null, "Utilitário com ícone legado");
         }
     }
 
@@ -142,7 +137,7 @@ public class SnackbarFeedbackTest {
             scenario.moveToState(Lifecycle.State.CREATED);
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
                 action.get().performClick();
-                SketchwareUtil.showMessage(InstrumentationRegistry.getInstrumentation().getTargetContext(), "Mensagem em segundo plano");
+                SnavSnackbar.show(InstrumentationRegistry.getInstrumentation().getTargetContext(), "Mensagem em segundo plano", Snackbar.LENGTH_SHORT);
             });
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             assertFalse(executed.get());
