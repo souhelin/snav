@@ -22,6 +22,7 @@ public final class PrivateBrowsingService extends Service {
     interface Owner { void closePrivateBrowsing(); }
     static final String CHANNEL = "snav_private_browsing";
     static final int NOTIFICATION_ID = 6101;
+    private static PrivateBrowsingService instance;
     private static long ownerGeneration;
     private long attachedGeneration;
     private static WeakReference<Owner> owner = new WeakReference<>(null);
@@ -47,7 +48,10 @@ public final class PrivateBrowsingService extends Service {
     static void stop(Context context) {
         owner.clear();
         ownerGeneration++;
-        context.stopService(new Intent(context, PrivateBrowsingService.class));
+        // Never cancel a not-yet-created startForegroundService request. Android
+        // can still enforce its foreground deadline after such a cancellation.
+        // onCreate/onStartCommand must acknowledge it, then stop if owner is gone.
+        if (instance != null) instance.stopSelf();
         context.getSystemService(NotificationManager.class).cancel(NOTIFICATION_ID);
     }
 
@@ -58,9 +62,17 @@ public final class PrivateBrowsingService extends Service {
         stop(context);
     }
 
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        attachedGeneration = ownerGeneration;
-        if (owner.get() == null || !canNotify(this)) { end(this); return START_NOT_STICKY; }
+    @Override public void onCreate() {
+        super.onCreate();
+        instance = this;
+        promote();
+    }
+
+    private boolean promote() {
+        // Promotion comes before owner validation, including an immediately
+        // cancelled launch. It fulfills Android's foreground-service handshake.
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Navegação anônima", NotificationManager.IMPORTANCE_LOW));
         Intent close = new Intent(this, CloseReceiver.class);
         PendingIntent action = PendingIntent.getBroadcast(this, 0, close,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -75,7 +87,13 @@ public final class PrivateBrowsingService extends Service {
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION_ID, notification);
-        } catch (RuntimeException error) { end(this); }
+            return true;
+        } catch (RuntimeException error) { end(this); return false; }
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        attachedGeneration = ownerGeneration;
+        if (!promote() || owner.get() == null || !canNotify(this)) end(this);
         return START_NOT_STICKY; // Never resurrect a private session after process death.
     }
 
@@ -83,6 +101,7 @@ public final class PrivateBrowsingService extends Service {
     @Override public void onDestroy() {
         if (attachedGeneration == ownerGeneration) end(this);
         stopForeground(STOP_FOREGROUND_REMOVE);
+        if (instance == this) instance = null;
         super.onDestroy();
     }
     @Override public IBinder onBind(Intent intent) { return null; }
