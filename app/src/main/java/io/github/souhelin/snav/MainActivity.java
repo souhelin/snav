@@ -2909,7 +2909,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void shareContextAddress(String value) {
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, value);
         try { startActivity(Intent.createChooser(send, "Compartilhar")); }
-        catch (ActivityNotFoundException | SecurityException error) { showFeedback("Nenhum aplicativo disponível para compartilhar", null, null); }
+        catch (RuntimeException error) { showFeedback("Não foi possível compartilhar o conteúdo com outro aplicativo", null, null); }
     }
 
     private static int contextFetchFlags(boolean privateMode) {
