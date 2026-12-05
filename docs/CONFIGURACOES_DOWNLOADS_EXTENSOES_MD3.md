@@ -70,3 +70,16 @@ Testes adicionados/ajustados:
 Verificação local desta correção: os 9 testes Python dos scripts de CI passaram; o parser aceitou os 2 arquivos Java de produção alterados e os 17 arquivos de testes instrumentados; `git diff --check` sem erros. A tentativa de testes/build Android ainda foi bloqueada por `gradle: command not found`. Esses resultados não devem ser confundidos com os checks aprovados da revisão anterior (`2ac18b5`).
 
 Pendências: executar os testes Android desta revisão, confirmar a rolagem com as extensões usadas pelo usuário, testar teclado, modo claro/escuro, TalkBack e tela pequena. Ícones defeituosos usam fallback; a listagem de downloads continua sujeita às limitações já documentadas.
+
+### Resultado de CI após a correção de abertura (`99e420a`)
+
+A execução inicial de emulador de `b076678` detectou a janela ainda no estado transitório `STATE_SETTLING` ao abrir. A configuração de altura e expansão foi movida para antes do primeiro layout, evitando a animação a partir de uma área recolhida/cortada.
+
+No código `99e420a`:
+
+- [Android PR verification — pull request](https://github.com/souhelin/snav/actions/runs/47463916783): **sucesso**, incluindo build, testes unitários, emulador com a suíte instrumentada e fallback Material anterior às cores dinâmicas.
+- [GeckoView Android build](https://github.com/souhelin/snav/actions/runs/47463916697): **sucesso**.
+- [Android PR verification — push](https://github.com/souhelin/snav/actions/runs/47463912546): **sucesso após reexecutar o job verify**. A primeira tentativa recebeu HTTP 429 do Maven ao obter o JUnit; o mesmo código passou na nova tentativa, sem alterar dependências ou verificações. Os jobs de emulador e Material também passaram.
+- Os testes novos de ícone da extensão assinada, rolagem do contêiner, acesso ao final do conteúdo e rotação passaram dentro da suíte instrumentada. A limitação do teste com conteúdo nativo permanece: é necessário confirmar manualmente as páginas de configurações das extensões usadas pelo usuário.
+
+Esses resultados atualizam a pendência de testes automáticos desta correção. Permanecem pendentes a validação no aparelho do usuário, teclado/TalkBack e revisão visual manual completa. Não foi gerado um novo APK **release assinado** nesta correção; build de debug e testes não provam a ausência de vulnerabilidades.
