@@ -568,7 +568,12 @@
                         android:minHeight="56dp"
                         android:gravity="start|center_vertical"
                         android:text="Definir navegador padrão"
-                        android:textColor="?attr/colorOnSurface" />
+                        android:textColor="?attr/colorOnSurface"
+                        app:icon="@drawable/ms_web"
+                        app:iconSize="24dp"
+                        app:iconPadding="16dp"
+                        app:iconGravity="start"
+                        app:iconTint="?attr/colorOnSurfaceVariant" />
                     <TextView
                         android:id="@+id/default_browser_status"
                         android:layout_width="match_parent"
@@ -592,7 +597,12 @@
                         android:layout_height="56dp"
                         android:gravity="start|center_vertical"
                         android:text="Extensões"
-                        android:textColor="?attr/colorOnSurface" />
+                        android:textColor="?attr/colorOnSurface"
+                        app:icon="@drawable/ms_extension"
+                        app:iconSize="24dp"
+                        app:iconPadding="16dp"
+                        app:iconGravity="start"
+                        app:iconTint="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
             </ScrollView>
         </LinearLayout>

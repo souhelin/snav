@@ -151,11 +151,11 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         a.addPreferenceRow(installed, R.drawable.ms_extension, "Carregando extensões…", null, null);
         content.addView(installed);
         a.addPreferenceHeading(content, "Gerenciar");
-        a.addPreferenceRow(content, R.drawable.ms_extension, "Ações das extensões",
+        a.addPreferenceRow(content, R.drawable.ms_bolt, "Ações das extensões",
             "Ver as ações disponíveis para a página atual", this::showActions);
-        a.addPreferenceRow(content, R.drawable.ms_add, "Instalar arquivo XPI",
+        a.addPreferenceRow(content, R.drawable.ms_upload_file, "Instalar arquivo XPI",
             "Selecionar um arquivo e revisar suas permissões", this::pickFile);
-        a.addPreferenceRow(content, R.drawable.ic_site_info_round, "Sobre a compatibilidade",
+        a.addPreferenceRow(content, R.drawable.ms_info, "Sobre a compatibilidade",
             "Conheça os limites das extensões no Snav", this::showCompatibility);
         com.google.android.material.button.MaterialButton catalog =
             new com.google.android.material.button.MaterialButton(a);

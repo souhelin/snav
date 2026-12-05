@@ -3610,7 +3610,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 final ImageView[] leadingHolder = new ImageView[1];
                 LinearLayout extRow = createMenuCardRowView(
                     R.drawable.ms_extension, extItem.title, extItem.subtitle, null, false,
-                    extItem.hasAction ? R.drawable.ms_open_in_browser : R.drawable.ms_tune,
+                    extItem.hasAction ? R.drawable.ms_bolt : R.drawable.ms_settings,
                     true, onSurfaceColor, onSurfaceVariantColor,
                     primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, null, leadingHolder);
                 extRow.setOnClickListener(v -> {
@@ -3644,7 +3644,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             manageExtLabel.setEllipsize(TextUtils.TruncateAt.END);
             manageExtensionsRow.addView(manageExtLabel, new LinearLayout.LayoutParams(0, -2, 1f));
             ImageView manageExtTrailing = new ImageView(this);
-            manageExtTrailing.setImageResource(R.drawable.ms_tune);
+            manageExtTrailing.setImageResource(R.drawable.ms_settings);
             manageExtTrailing.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
             manageExtTrailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             LinearLayout.LayoutParams manageTrailingParams = new LinearLayout.LayoutParams(dp(22), dp(22));
@@ -3776,7 +3776,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
         LinearLayout settingsCard = addMenuGroupCard(root, cardSurfaceColor, 0);
         if (!browserVisible) {
-            addMenuCardRow(settingsCard, R.drawable.ms_add_box, "Configurar atalhos", null,
+            addMenuCardRow(settingsCard, R.drawable.ms_edit_square, "Configurar atalhos", null,
                 null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
                 primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
                     sheet.dismiss();
@@ -3784,7 +3784,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 });
             addMenuCardDivider(settingsCard, dividerColor);
         }
-        addMenuCardRow(settingsCard, R.drawable.ms_build, "Configurações", null,
+        addMenuCardRow(settingsCard, R.drawable.ms_settings, "Configurações", null,
             null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
             primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
                 sheet.dismiss();
@@ -4070,10 +4070,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         LinearLayout tools = findViewById(R.id.linear33);
         LinearLayout preferences = addSettingsGroup(tools, "Preferências", "settings_preferences");
         addToolDestination(tools, findViewById(R.id.tools_appearance), "Aparência",
-            "Escurecer páginas e cores dinâmicas", R.drawable.ms_tune, preferences);
+            "Escurecer páginas e cores dinâmicas", R.drawable.ms_palette, preferences);
         addMenuCardDivider(preferences, themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline));
         addToolDestination(tools, findViewById(R.id.tools_privacy), "Privacidade e conteúdo",
-            "Proteção, permissões e dados de navegação", R.drawable.ic_site_info_round, preferences);
+            "Proteção, permissões e dados de navegação", R.drawable.ms_shield, preferences);
         LinearLayout navigation = addSettingsGroup(tools, "Navegação", "settings_navigation");
         addPreferenceRow(navigation, R.drawable.ms_download, "Downloads",
             "Ver arquivos e informações de armazenamento", this::showDownloadsBottomSheet);
@@ -6110,7 +6110,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void showDownloadsBottomSheet() {
         final BrowserPanel sheet = new BrowserPanel("Downloads");
         sheet.toolbar.getMenu().add("Informações de downloads")
-            .setIcon(R.drawable.ic_site_info_round)
+            .setIcon(R.drawable.ms_info)
             .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
         sheet.toolbar.setOnMenuItemClickListener(item -> {
             showDownloadInformation();
@@ -6204,7 +6204,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 if (legacyCursor != null) legacyCursor.close();
             }
         } else {
-            addPreferenceRow(list, R.drawable.ms_download, "Acesso aos arquivos",
+            addPreferenceRow(list, R.drawable.ms_folder, "Acesso aos arquivos",
                 "Toque para permitir a leitura dos downloads neste Android", () -> {
                     sheet.dismiss();
                     requestPermissions(new String[] { android.Manifest.permission.WRITE_EXTERNAL_STORAGE }, 4105);
@@ -6222,14 +6222,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(0, 0, 0, dp(24));
         addPreferenceHeading(content, "Armazenamento");
-        addPreferenceRow(content, R.drawable.ms_download, "Local dos arquivos",
+        addPreferenceRow(content, R.drawable.ms_folder, "Local dos arquivos",
             "Pasta Downloads do dispositivo. O Snav usa esse local fixo.", null);
         addPreferenceHeading(content, "Ações disponíveis");
         addPreferenceRow(content, R.drawable.ms_open_in_browser, "Abrir arquivo",
             "Toque em um download para abri-lo com um aplicativo compatível.", null);
         addPreferenceRow(content, R.drawable.ms_delete, "Excluir do dispositivo",
             "Mantenha um arquivo pressionado. O Snav sempre pede confirmação antes de excluir o arquivo.", null);
-        addPreferenceRow(content, R.drawable.ic_site_info_round, "Sobre esta lista",
+        addPreferenceRow(content, R.drawable.ms_info, "Sobre esta lista",
             "Mostra os arquivos acessíveis ao Snav na pasta Downloads, não um histórico separado. A disponibilidade depende da versão e das permissões do Android.", null);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -6240,7 +6240,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void addDownloadReadError(LinearLayout list) {
-        list.addView(createEmptyState(R.drawable.ic_site_info_round, "Não foi possível ler os downloads",
+        list.addView(createEmptyState(R.drawable.ms_info, "Não foi possível ler os downloads",
             "O Android pode limitar o acesso aos arquivos. Volte e tente novamente."),
             new LinearLayout.LayoutParams(-1, -2));
     }
@@ -6252,7 +6252,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void addDownloadFileRow(final LinearLayout list, final Uri itemUri, String name, long size) {
-        final View item = createPreferenceRow(R.drawable.ms_download,
+        final View item = createPreferenceRow(R.drawable.ms_description,
             name == null ? "Arquivo" : name,
             android.text.format.Formatter.formatShortFileSize(this, size), () -> { });
         item.setContentDescription((name == null ? "Arquivo" : name)
