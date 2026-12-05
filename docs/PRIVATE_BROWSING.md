@@ -149,13 +149,42 @@ A tag serve para conferir a API, não como alegação de binário idêntico ao M
   Não há exceção TLS nem ponte JavaScript na produção. O teste requer rede e
   falha se o fixture HTTPS não carregar.
 
-Estado da validação: build e testes unitários passaram no CI de `c564b63`.
-A instrumentação dessa revisão ainda falhou (API Android 29, harness DOM e
-lifecycle/thread dos testes); as correções estão em nova rodada. Isolamento
-real e ausência de regressões **ainda não estão comprovados ponta a ponta**.
 - Suíte preexistente: navegação, permissões, upload, leitores, extensões,
   bibliotecas, pesquisa, configurações e temas. O job legado inclui também os
   testes de UI privada para exercitar o serviço antes do Android 14.
+
+### Resultado registrado
+
+CI da implementação `35f9b3bb2bcbb4636dcc83806d9c0074cf0622d0`:
+[Android PR verification, execução 47578372499](https://github.com/souhelin/snav/actions/runs/47578372499).
+Os três jobs concluíram com **sucesso**:
+
+- `verify`: 20 testes Python de política/infraestrutura, testes unitários Android
+  e `:app:assembleDebug` via wrapper, Java 17.
+- `emulator`: suíte instrumentada no Android 15/API 35, incluindo o teste DOM
+  real de cookies/localStorage/CacheStorage, encerramento por PendingIntent,
+  término da última aba/tarefa e cancelamento de download privado.
+- `material-legacy`: UI Material e `PrivateBrowsingTest` no Android 10/API 29.
+  O método Android de Content Capture é chamado somente na API 30+; Autofill
+  e `FLAG_SECURE` continuam aplicados conforme suporte da plataforma.
+
+As rodadas anteriores detectaram um timeout de promoção do foreground service,
+a chamada incompatível de Content Capture na API 29 e problemas do harness de
+testes; foram corrigidos antes desta rodada verde. Não foram removidas as
+asserções de foco dos testes preexistentes, que também passaram nesta rodada.
+O teste baseado em `appops POST_NOTIFICATION ignore` não alterava de fato o
+estado observado pelo Android; foi retirado em vez de registrar falsa cobertura
+para permissão negada. A verificação manual desse cenário continua pendente.
+
+Localmente, os 20 testes Python, análise sintática Java/XML e `node --check`
+do fixture passaram. `./gradlew assembleDebug` foi tentado, mas o sandbox não
+tem Java/JAVA_HOME; o resultado de compilação acima é do CI, não local.
+Não foi executada nem assinada build release nesta tarefa.
+
+Essa cobertura demonstra os fluxos exercitados, não apagamento forense, auditoria
+completa de todos os stores Gecko (por exemplo IndexedDB/Service Workers) ou
+compatibilidade com todos os fabricantes. Esses stores usam o mesmo modo
+privado nativo; não foram substituídos por armazenamento próprio do aplicativo.
 
 Revisão do escopo: sem nova dependência/engine, credenciais ou endpoint de
 execução; HTTPS, validação de certificados, backup desativado e isolamento do
