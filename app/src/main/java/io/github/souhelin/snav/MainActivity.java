@@ -1422,6 +1422,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	protected void onPause() {
         activityResumed = false;
         SnavSnackbar.onPause(this);
+        if (geckoPrompts != null) geckoPrompts.cancelChoicePrompt();
         if (browserToolbar != null) browserToolbar.cancel();
         if (extensionManager != null) extensionManager.setActive(false);
         updateBrowserActivity();
