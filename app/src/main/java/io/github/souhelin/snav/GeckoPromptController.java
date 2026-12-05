@@ -126,7 +126,9 @@ final class GeckoPromptController implements PromptDelegate {
             request.dialog.setOnDismissListener(null);
             request.dialog.dismiss();
         }
-        builder.setOnCancelListener(dialog -> finish(request, request.prompt::dismiss));
+        builder.setOnCancelListener(cancelled -> {
+            if (request.dialog == cancelled) finish(request, request.prompt::dismiss);
+        });
         AlertDialog dialog = builder.create();
         request.dialog = dialog;
         dialog.setOnDismissListener(ignored -> {

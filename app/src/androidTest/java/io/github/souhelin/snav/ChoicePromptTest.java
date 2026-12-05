@@ -113,14 +113,16 @@ public class ChoicePromptTest {
 
     @Test public void multiplePreservesGroupsDisabledSelectionAndEmptySelection() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            GeckoPromptController[] controller = new GeckoPromptController[1];
+            GeckoSession session = new GeckoSession();
+            Prompt prompt = new Prompt(ChoicePrompt.Type.MULTIPLE,
+                choice("group", false, true, false, choice("locked", true, false, false)),
+                choice("a", true, false, false), choice("b", false, false, false));
+            Prompt empty = new Prompt(ChoicePrompt.Type.MULTIPLE, choice("a", true, false, false));
             scenario.onActivity(activity -> {
-                GeckoSession session = new GeckoSession();
-                GeckoPromptController controller = new GeckoPromptController(activity, session, () -> "https://example.test/", () -> true);
-                Prompt prompt = new Prompt(ChoicePrompt.Type.MULTIPLE,
-                    choice("group", false, true, false, choice("locked", true, false, false)),
-                    choice("a", true, false, false), choice("b", false, false, false));
-                controller.onChoicePrompt(session, prompt);
-                AlertDialog window = dialog(controller);
+                controller[0] = new GeckoPromptController(activity, session, () -> "https://example.test/", () -> true);
+                controller[0].onChoicePrompt(session, prompt);
+                AlertDialog window = dialog(controller[0]);
                 ListView rows = list(window);
                 assertFalse(rows.getAdapter().isEnabled(0));
                 assertFalse(rows.getAdapter().isEnabled(1));
@@ -128,14 +130,18 @@ public class ChoicePromptTest {
                 click(rows, 2); click(rows, 3);
                 assertNull(prompt.confirmed);
                 window.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-                assertArrayEquals(new String[] {"locked", "b"}, prompt.confirmed);
-                Prompt empty = new Prompt(ChoicePrompt.Type.MULTIPLE, choice("a", true, false, false));
-                controller.onChoicePrompt(session, empty);
-                click(list(dialog(controller)), 0);
-                dialog(controller).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-                assertArrayEquals(new String[0], empty.confirmed);
-                controller.close();
             });
+            // AlertController dispatches button callbacks through its Handler, not inline.
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertArrayEquals(new String[] {"locked", "b"}, prompt.confirmed);
+            scenario.onActivity(activity -> {
+                controller[0].onChoicePrompt(session, empty);
+                click(list(dialog(controller[0])), 0);
+                dialog(controller[0]).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertArrayEquals(new String[0], empty.confirmed);
+            scenario.onActivity(activity -> controller[0].close());
         }
     }
 
@@ -197,6 +203,29 @@ public class ChoicePromptTest {
                 controller.close();
             });
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }
+    }
+
+    @Test public void queuedOldWindowCancellationCannotDismissUpdatedPrompt() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            GeckoPromptController[] controller = new GeckoPromptController[1];
+            Prompt initial = new Prompt(ChoicePrompt.Type.SINGLE, choice("old", true, false, false));
+            Prompt updated = new Prompt(ChoicePrompt.Type.SINGLE, choice("new", true, false, false));
+            scenario.onActivity(activity -> {
+                GeckoSession session = new GeckoSession();
+                controller[0] = new GeckoPromptController(activity, session, () -> null, () -> true);
+                controller[0].onChoicePrompt(session, initial);
+                dialog(controller[0]).cancel(); // posts its OnCancel/OnDismiss messages
+                initial.getDelegate().onPromptUpdate(updated); // replace before messages dispatch
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                assertFalse(updated.isComplete());
+                assertTrue(dialog(controller[0]).isShowing());
+                click(list(dialog(controller[0])), 0);
+                assertArrayEquals(new String[] {"new"}, updated.confirmed);
+                controller[0].close();
+            });
         }
     }
 
