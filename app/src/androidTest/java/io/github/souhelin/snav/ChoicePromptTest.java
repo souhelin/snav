@@ -114,14 +114,15 @@ public class ChoicePromptTest {
     @Test public void multiplePreservesGroupsDisabledSelectionAndEmptySelection() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             GeckoPromptController[] controller = new GeckoPromptController[1];
-            GeckoSession session = new GeckoSession();
+            GeckoSession[] session = new GeckoSession[1];
             Prompt prompt = new Prompt(ChoicePrompt.Type.MULTIPLE,
                 choice("group", false, true, false, choice("locked", true, false, false)),
                 choice("a", true, false, false), choice("b", false, false, false));
             Prompt empty = new Prompt(ChoicePrompt.Type.MULTIPLE, choice("a", true, false, false));
             scenario.onActivity(activity -> {
-                controller[0] = new GeckoPromptController(activity, session, () -> "https://example.test/", () -> true);
-                controller[0].onChoicePrompt(session, prompt);
+                session[0] = new GeckoSession();
+                controller[0] = new GeckoPromptController(activity, session[0], () -> "https://example.test/", () -> true);
+                controller[0].onChoicePrompt(session[0], prompt);
                 AlertDialog window = dialog(controller[0]);
                 ListView rows = list(window);
                 assertFalse(rows.getAdapter().isEnabled(0));
@@ -135,7 +136,7 @@ public class ChoicePromptTest {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             assertArrayEquals(new String[] {"locked", "b"}, prompt.confirmed);
             scenario.onActivity(activity -> {
-                controller[0].onChoicePrompt(session, empty);
+                controller[0].onChoicePrompt(session[0], empty);
                 click(list(dialog(controller[0])), 0);
                 dialog(controller[0]).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             });
