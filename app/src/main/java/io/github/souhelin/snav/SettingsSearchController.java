@@ -34,6 +34,17 @@ final class SettingsSearchController {
             LinearLayout results, Supplier<List<Entry>> entries) {
         this.activity = activity; this.search = search; this.results = results; this.entries = entries;
         search.setupWithSearchBar(bar);
+        // Material 1.13 setVisible(false) hides only the internal root, not its
+        // animated scrim. Hide the whole overlay when idle so no dim layer remains.
+        search.setVisibility(android.view.View.INVISIBLE);
+        bar.setOnClickListener(v -> {
+            search.setVisibility(android.view.View.VISIBLE);
+            // Settings is a destination, not a modal sheet: use the public instant
+            // transition so closing during the bottom-bar morph cannot leave a scrim.
+            search.setVisible(true);
+            search.requestFocusAndShowKeyboard();
+        });
+        search.getToolbar().setNavigationOnClickListener(v -> close());
         // Search suggestions must not leak settings terms to a keyboard's personalized learning.
         search.getEditText().setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
@@ -54,8 +65,12 @@ final class SettingsSearchController {
             return true;
         });
         search.addTransitionListener((view, oldState, newState) -> {
-            if (newState == SearchView.TransitionState.SHOWING || newState == SearchView.TransitionState.SHOWN)
+            if (newState == SearchView.TransitionState.SHOWING || newState == SearchView.TransitionState.SHOWN) {
+                search.setVisibility(android.view.View.VISIBLE);
                 render(search.getEditText().getText().toString());
+            } else if (newState == SearchView.TransitionState.HIDDEN) {
+                search.setVisibility(android.view.View.INVISIBLE);
+            }
         });
         render("");
     }
@@ -109,7 +124,7 @@ final class SettingsSearchController {
 
     boolean handleBack() {
         if (!search.isShowing()) return false;
-        search.hide();
+        close();
         return true;
     }
 
@@ -117,6 +132,7 @@ final class SettingsSearchController {
         // Do not hide a page/form keyboard when this unrelated search was never open.
         if (search.isShowing() || search.getEditText().hasFocus()) search.clearFocusAndHideKeyboard();
         search.setVisible(false);
+        search.setVisibility(android.view.View.INVISIBLE);
         if (search.getText().length() > 0) search.setText("");
     }
 }

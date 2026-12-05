@@ -623,6 +623,8 @@
             </LinearLayout>
             <com.google.android.material.search.SearchView
                 android:id="@+id/settings_search_view"
+                android:theme="@style/SnavSettingsSearchOverlay"
+                app:backgroundTint="?attr/colorSurface"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:hint="Pesquisar configurações">

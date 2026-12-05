@@ -51,4 +51,8 @@
     </style>
     <style name="AppTheme.DebugActivity" parent="@style/AppTheme" />
 
+    <!-- Scope the transparent transition scrim to in-settings search, not web dimming/dialogs. -->
+    <style name="SnavSettingsSearchOverlay" parent="">
+        <item name="scrimBackground">@android:color/transparent</item>
+    </style>
 </resources>

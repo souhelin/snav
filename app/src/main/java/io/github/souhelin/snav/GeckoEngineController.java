@@ -161,8 +161,10 @@ public final class GeckoEngineController {
         }
     }
 
-    private GeckoSession createConfiguredSession() {
-        GeckoSession tabSession = new GeckoSession();
+    private GeckoSession createConfiguredSession() { return createConfiguredSession(false); }
+
+    private GeckoSession createConfiguredSession(boolean privateMode) {
+        GeckoSession tabSession = new GeckoSession(new GeckoSessionSettings.Builder().usePrivateMode(privateMode).build());
         TabSessionState tabState = new TabSessionState();
         sessions.put(tabSession, tabState);
         tabSession.getSettings().setUseTrackingProtection(trackingProtectionEnabled);
@@ -596,9 +598,11 @@ public final class GeckoEngineController {
         }
     }
 
-    public GeckoSession createTabSession() {
+    public GeckoSession createTabSession() { return createTabSession(false); }
+
+    public GeckoSession createTabSession(boolean privateMode) {
         ensureOpen();
-        GeckoSession created = createConfiguredSession();
+        GeckoSession created = createConfiguredSession(privateMode);
         created.setActive(false);
         created.setFocused(false);
         return created;
@@ -881,10 +885,11 @@ public final class GeckoEngineController {
     public GeckoResult<java.util.List<GeckoSession.PermissionDelegate.ContentPermission>> getSitePermissions(String uri) {
         ensureOpen();
         GeckoResult<java.util.List<GeckoSession.PermissionDelegate.ContentPermission>> result = new GeckoResult<>(mainHandler);
+        final boolean privateMode = session.getSettings().getUsePrivateMode();
         if (!storageHandler.post(() -> {
             if (closed) { mainHandler.post(() -> result.completeExceptionally(new IllegalStateException("Gecko engine is closed"))); return; }
             try {
-                runtime.getStorageController().getPermissions(uri, false).accept(
+                runtime.getStorageController().getPermissions(uri, privateMode).accept(
                     permissions -> mainHandler.post(() -> result.complete(permissions)),
                     error -> mainHandler.post(() -> result.completeExceptionally(error)));
             } catch (Throwable error) { mainHandler.post(() -> result.completeExceptionally(error)); }
