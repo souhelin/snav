@@ -101,6 +101,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private static final String STATE_GECKO_URI = "snav_gecko_current_uri";
 	private GeckoSession.PermissionDelegate.Callback pendingAndroidPermissionCallback;
 	private String pendingAndroidPermissionOrigin;
+    private GeckoSession pendingAndroidPermissionSession;
+    private androidx.appcompat.app.AlertDialog androidConsentDialog;
+    private GeckoSession mediaConsentSession;
+    private String mediaConsentOrigin;
+    private java.util.Set<String> mediaConsentPermissions = new java.util.HashSet<>();
+    private long mediaConsentDeadline;
+    private long permissionDocumentEpoch, pendingAndroidPermissionEpoch, pendingNotificationEpoch;
+    private GeckoSession pendingNotificationSession;
+    private final java.util.List<androidx.appcompat.app.AlertDialog> sitePermissionDialogs = new java.util.ArrayList<>();
 	private String[] pendingAndroidPermissions;
     private final java.util.List<GeckoResult<Integer>> pendingContentPermissions = new java.util.ArrayList<>();
     private GeckoResult<Integer> pendingNotificationPermission;
@@ -1422,6 +1431,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	protected void onPause() {
         activityResumed = false;
         SnavSnackbar.onPause(this);
+        if (androidConsentDialog != null) androidConsentDialog.dismiss();
+        for (androidx.appcompat.app.AlertDialog dialog : new java.util.ArrayList<>(sitePermissionDialogs)) dialog.dismiss();
         if (geckoPrompts != null) geckoPrompts.cancelChoicePrompt();
         if (browserToolbar != null) browserToolbar.cancel();
         if (extensionManager != null) extensionManager.setActive(false);
@@ -3272,6 +3283,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
         geckoEngine.selectSession(target.geckoSession);
         geckoEngine.setDesktopMode(target.desktopMode);
+        clearTransientPermissionConsent();
         if (geckoPrompts != null) geckoPrompts.setActiveSession(target.geckoSession);
         if (extensionManager != null) extensionManager.setActiveSession(target.geckoSession);
 
@@ -3349,6 +3361,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             activeBrowserTab = 0;
             if (geckoEngine != null) {
                 only.geckoSession = geckoEngine.replaceActiveWithFreshSession();
+                clearTransientPermissionConsent();
                 if (geckoPrompts != null) geckoPrompts.setActiveSession(only.geckoSession);
                 if (extensionManager != null) extensionManager.setActiveSession(only.geckoSession);
             }
@@ -3408,6 +3421,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         freshTab.geckoSession = freshSession;
         browserTabs.add(freshTab);
         if (freshSession != null) {
+            clearTransientPermissionConsent();
             if (geckoPrompts != null) geckoPrompts.setActiveSession(freshSession);
             if (extensionManager != null) extensionManager.setActiveSession(freshSession);
         }
@@ -6324,6 +6338,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (geckoPrompts != null && geckoPrompts.onActivityResult(requestCode, resultCode, data)) return;
+        if (extensionManager != null && extensionManager.onActivityResult(requestCode, resultCode, data)) return;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (requestCode == ExtensionManager.REQUEST_XPI) {
@@ -6470,10 +6485,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			@Override
 	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (geckoPrompts != null && geckoPrompts.onRequestPermissionsResult(requestCode)) return;
+        if (extensionManager != null && extensionManager.onRequestPermissionsResult(requestCode)) return;
 		if (requestCode == 4103) {
 			String[] requested = pendingAndroidPermissions;
 			GeckoSession.PermissionDelegate.Callback callback = pendingAndroidPermissionCallback;
 			String origin = pendingAndroidPermissionOrigin;
+            GeckoSession requestingSession = pendingAndroidPermissionSession;
+            pendingAndroidPermissionSession = null;
 			pendingAndroidPermissionCallback = null;
 			pendingAndroidPermissionOrigin = null;
 			pendingAndroidPermissions = null;
@@ -6491,7 +6510,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					}
 				}
 			}
-			boolean sameOrigin = geckoEngine != null && isSameOrigin(origin, geckoEngine.getCurrentUri());
+			boolean sameOrigin = geckoEngine != null && requestingSession == geckoEngine.getSession() && pendingAndroidPermissionEpoch == permissionDocumentEpoch
+                && isSameOrigin(origin, geckoEngine.getCurrentUri());
 			if (callback != null) {
 				if (permissionsGranted && sameOrigin) callback.grant(); else callback.reject();
 			}
@@ -6519,7 +6539,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             pendingNotificationOrigin = null;
             if (result != null) finishContentPermission(result, grantResults != null && grantResults.length > 0
                 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
-                && geckoEngine != null && isSameOrigin(origin, geckoEngine.getCurrentUri())
+                && geckoEngine != null && pendingNotificationSession == geckoEngine.getSession()
+                && pendingNotificationEpoch == permissionDocumentEpoch && isSameOrigin(origin, geckoEngine.getCurrentUri())
                 && WebNotificationBridge.areEnabled(this));
 		} else if (requestCode == 4105) {
             boolean granted = grantResults != null && grantResults.length > 0
@@ -6816,67 +6837,149 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		return "https".equalsIgnoreCase(parsed.getScheme()) && parsed.getHost() != null && parsed.getUserInfo() == null;
 	}
 
+    private void showSitePermissionDialog(String title, String message, String positive, String negative,
+            Runnable allow, Runnable deny) {
+        if (!activityResumed || isFinishing() || isDestroyed()) { deny.run(); return; }
+        final boolean[] decided = {false};
+        androidx.appcompat.app.AlertDialog dialog = SnavSnackbar.dialogBuilder(this)
+            .setTitle(title).setMessage(message)
+            .setPositiveButton(positive, (window, which) -> {
+                if (!decided[0]) { decided[0] = true; allow.run(); }
+            }).setNegativeButton(negative, (window, which) -> {
+                if (!decided[0]) { decided[0] = true; deny.run(); }
+            }).create();
+        sitePermissionDialogs.add(dialog);
+        dialog.setOnDismissListener(window -> {
+            sitePermissionDialogs.remove(dialog);
+            if (!decided[0]) { decided[0] = true; deny.run(); }
+        });
+        dialog.show();
+    }
+
+    private static String permissionsLabel(String[] permissions) {
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        for (String permission : permissions) {
+            if (android.Manifest.permission.CAMERA.equals(permission)) labels.add("câmera");
+            else if (android.Manifest.permission.RECORD_AUDIO.equals(permission)) labels.add("microfone");
+            else if (!labels.contains("localização")) labels.add("localização");
+        }
+        return android.text.TextUtils.join(" e ", labels);
+    }
+
+    private void clearTransientPermissionConsent() {
+        permissionDocumentEpoch++;
+        for (androidx.appcompat.app.AlertDialog dialog : new java.util.ArrayList<>(sitePermissionDialogs)) dialog.dismiss();
+        mediaConsentSession = null;
+        mediaConsentOrigin = null;
+        mediaConsentPermissions.clear();
+        if (androidConsentDialog != null) androidConsentDialog.dismiss();
+        androidConsentDialog = null;
+    }
+
+    private void requestSiteAndroidPermissions(GeckoSession session, String[] permissions,
+            GeckoSession.PermissionDelegate.Callback callback, boolean siteApproved) {
+        if (geckoEngine == null || session != geckoEngine.getSession()) {
+            callback.reject();
+            return;
+        }
+        String origin = geckoEngine.getCurrentUri();
+        if (!activityResumed || !isSecureOrigin(origin) || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
+            callback.reject();
+            return;
+        }
+        if (permissions == null || permissions.length == 0) {
+            callback.grant();
+            return;
+        }
+        java.util.ArrayList<String> missing = new java.util.ArrayList<String>();
+        for (String permission : permissions) {
+            if ((android.Manifest.permission.CAMERA.equals(permission) && !Dados.getBoolean("allow_camera", true))
+                || (android.Manifest.permission.RECORD_AUDIO.equals(permission) && !Dados.getBoolean("allow_microphone", true))
+                || ((android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission) || android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission))
+                    && !Dados.getBoolean("allow_location", true))) { callback.reject(); return; }
+            if (!android.Manifest.permission.CAMERA.equals(permission)
+                && !android.Manifest.permission.RECORD_AUDIO.equals(permission)
+                && !android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
+                && !android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission)) {
+                callback.reject();
+                return;
+            }
+            if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
+            if (android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
+                && checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
+            if (android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission)
+                && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
+            if (isPermissionPermanentlyDenied(permission)) {
+                showFeedback("Permissão bloqueada no Android", "Configurar", () -> startActivity(new Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+                callback.reject();
+                return;
+            }
+            missing.add(permission);
+        }
+        if (missing.isEmpty() || Build.VERSION.SDK_INT < 23) {
+            callback.grant();
+            return;
+        }
+        if (pendingAndroidPermissionCallback != null || pendingNotificationPermission != null || pendingDownloadNotificationPermission) {
+            callback.reject();
+            return;
+        }
+        if (!siteApproved) {
+            if (androidConsentDialog != null) { callback.reject(); return; }
+            final boolean[] decided = {false};
+            String resources = permissionsLabel(permissions);
+            androidx.appcompat.app.AlertDialog consent = SnavSnackbar.dialogBuilder(this)
+                .setTitle("Permitir " + resources + "?")
+                .setMessage("O site " + Uri.parse(origin).getHost() + " solicita " + resources
+                    + ". A autorização do Android será solicitada somente se você permitir.")
+                .setNegativeButton("Recusar", (dialog, which) -> { decided[0] = true; callback.reject(); })
+                .setPositiveButton("Permitir", (dialog, which) -> {
+                    decided[0] = true;
+                    androidConsentDialog = null;
+                    if (geckoEngine == null || session != geckoEngine.getSession()
+                        || !isSameOrigin(origin, geckoEngine.getCurrentUri())) { callback.reject(); return; }
+                    requestSiteAndroidPermissions(session, permissions, new GeckoSession.PermissionDelegate.Callback() {
+                        @Override public void grant() {
+                            mediaConsentSession = session;
+                            mediaConsentOrigin = origin;
+                            mediaConsentPermissions.clear();
+                            for (String permission : permissions)
+                                if (android.Manifest.permission.CAMERA.equals(permission)
+                                    || android.Manifest.permission.RECORD_AUDIO.equals(permission)) mediaConsentPermissions.add(permission);
+                            mediaConsentDeadline = android.os.SystemClock.elapsedRealtime() + 30_000;
+                            callback.grant();
+                        }
+                        @Override public void reject() { callback.reject(); }
+                    }, true);
+                }).create();
+            androidConsentDialog = consent;
+            consent.setOnDismissListener(dialog -> {
+                if (androidConsentDialog == consent) androidConsentDialog = null;
+                if (!decided[0]) { decided[0] = true; callback.reject(); }
+            });
+            consent.show();
+            return;
+        }
+        if (missing.contains(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            && !missing.contains(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            missing.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        pendingAndroidPermissionCallback = callback;
+        pendingAndroidPermissionOrigin = origin;
+        pendingAndroidPermissionSession = session;
+        pendingAndroidPermissionEpoch = permissionDocumentEpoch;
+        pendingAndroidPermissions = missing.toArray(new String[missing.size()]);
+        requestPermissions(pendingAndroidPermissions, 4103);
+    }
+
 	private void installGeckoPermissionDelegate(GeckoSession targetSession) {
 		if (targetSession == null) return;
 		targetSession.setPermissionDelegate(new GeckoSession.PermissionDelegate() {
 			@Override
 			public void onAndroidPermissionsRequest(GeckoSession session, String[] permissions,
 				GeckoSession.PermissionDelegate.Callback callback) {
-				if (geckoEngine == null || session != geckoEngine.getSession()) {
-					callback.reject();
-					return;
-				}
-				String origin = geckoEngine.getCurrentUri();
-				if (!isSecureOrigin(origin) || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
-					callback.reject();
-					return;
-				}
-				if (permissions == null || permissions.length == 0) {
-					callback.grant();
-					return;
-				}
-				java.util.ArrayList<String> missing = new java.util.ArrayList<String>();
-				for (String permission : permissions) {
-                    if ((android.Manifest.permission.CAMERA.equals(permission) && !Dados.getBoolean("allow_camera", true))
-                        || (android.Manifest.permission.RECORD_AUDIO.equals(permission) && !Dados.getBoolean("allow_microphone", true))
-                        || ((android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission) || android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission))
-                            && !Dados.getBoolean("allow_location", true))) { callback.reject(); return; }
-					if (!android.Manifest.permission.CAMERA.equals(permission)
-						&& !android.Manifest.permission.RECORD_AUDIO.equals(permission)
-						&& !android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
-						&& !android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission)) {
-						callback.reject();
-						return;
-					}
-					if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
-					if (android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
-						&& checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
-					if (android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission)
-						&& checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
-					if (isPermissionPermanentlyDenied(permission)) {
-                        showFeedback("Permissão bloqueada no Android", "Configurar", () -> startActivity(new Intent(
-                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
-						callback.reject();
-						return;
-					}
-					missing.add(permission);
-				}
-				if (missing.isEmpty() || Build.VERSION.SDK_INT < 23) {
-					callback.grant();
-					return;
-				}
-				if (pendingAndroidPermissionCallback != null || pendingNotificationPermission != null || pendingDownloadNotificationPermission) {
-                    callback.reject();
-                    return;
-                }
-                if (missing.contains(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                    && !missing.contains(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                    missing.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);
-                }
-				pendingAndroidPermissionCallback = callback;
-				pendingAndroidPermissionOrigin = origin;
-				pendingAndroidPermissions = missing.toArray(new String[missing.size()]);
-				requestPermissions(pendingAndroidPermissions, 4103);
+                requestSiteAndroidPermissions(session, permissions, callback, false);
 			}
 
 			@Override
@@ -6888,7 +6991,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 String label = requestableContentPermissionLabel(permission.permission);
                 final String topOrigin = geckoEngine == null ? null : geckoEngine.getCurrentUri();
                 if (label == null || !isSecureOrigin(permission.uri) || !isSecureOrigin(topOrigin)
-                    || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
+                    || !activityResumed || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
                 }
                 if (permission.thirdPartyOrigin != null && !isSecureOrigin(permission.thirdPartyOrigin)) {
@@ -6901,15 +7004,27 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE) {
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW);
                 }
+                if (permission.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
+                // A routine playback policy check is not a request to access a sensitive device.
+                if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE)
+                    return GeckoResult.fromValue(permission.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                        ? GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW : GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
                 final GeckoResult<Integer> result = new GeckoResult<>();
                 pendingContentPermissions.add(result);
+                if (permission.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW) {
+                    if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION) requestLocationForContent(result, topOrigin);
+                    else if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION) requestSiteNotificationPermission(result, topOrigin);
+                    else finishContentPermission(result, true);
+                    return result;
+                }
                 permission.notifyShown();
                 String requester = Uri.parse(permission.uri).getHost();
                 String thirdParty = permission.thirdPartyOrigin == null ? ""
                     : " Terceiro envolvido: " + Uri.parse(permission.thirdPartyOrigin).getHost() + ".";
                 String warning = permission.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE
                     ? " Após concedida, essa permissão não pode ser revogada individualmente pelo GeckoView." : "";
-                showSnavDecisionSheet("Permitir " + label + "?",
+                showSitePermissionDialog("Permitir " + label + "?",
                     "O site " + requester + " solicita " + label + "." + thirdParty + warning,
                     "Permitir", "Bloquear", () -> {
                         if (geckoEngine == null || !isSameOrigin(topOrigin, geckoEngine.getCurrentUri())) {
@@ -6942,6 +7057,20 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					callback.reject();
 					return;
 				}
+                if (session == mediaConsentSession && isSameOrigin(uri, mediaConsentOrigin)
+                    && android.os.SystemClock.elapsedRealtime() <= mediaConsentDeadline
+                    && (!hasVideo || mediaConsentPermissions.contains(android.Manifest.permission.CAMERA))
+                    && (!hasAudio || mediaConsentPermissions.contains(android.Manifest.permission.RECORD_AUDIO))) {
+                    mediaConsentSession = null;
+                    mediaConsentPermissions.clear();
+                    GeckoSession.PermissionDelegate.MediaSource camera = firstMediaSource(video, GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA);
+                    GeckoSession.PermissionDelegate.MediaSource microphone = firstMediaSource(audio, GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE);
+                    if ((hasVideo && camera == null) || (hasAudio && microphone == null)) callback.reject();
+                    else callback.grant(camera, microphone);
+                    return;
+                }
+                mediaConsentSession = null;
+                mediaConsentPermissions.clear();
 				if (pendingAndroidPermissionCallback != null) {
                     if (pendingMediaPermissionCallback != null) { callback.reject(); return; }
 					pendingMediaPermissionCallback = callback;
@@ -6960,12 +7089,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             finishContentPermission(result, false);
             return;
         }
-        geckoEngine.getSession().getPermissionDelegate().onAndroidPermissionsRequest(
-            geckoEngine.getSession(), new String[] { android.Manifest.permission.ACCESS_FINE_LOCATION,
+        requestSiteAndroidPermissions(geckoEngine.getSession(), new String[] { android.Manifest.permission.ACCESS_FINE_LOCATION,
                 android.Manifest.permission.ACCESS_COARSE_LOCATION }, new GeckoSession.PermissionDelegate.Callback() {
                 @Override public void grant() { finishContentPermission(result, true); }
                 @Override public void reject() { finishContentPermission(result, false); }
-            });
+            }, true);
     }
 
     private void requestSiteNotificationPermission(GeckoResult<Integer> result, String origin) {
@@ -6976,6 +7104,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             }
             pendingNotificationPermission = result;
             pendingNotificationOrigin = origin;
+            pendingNotificationSession = geckoEngine.getSession();
+            pendingNotificationEpoch = permissionDocumentEpoch;
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 4107);
         } else {
             finishContentPermission(result, WebNotificationBridge.areEnabled(this));
@@ -7188,7 +7318,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			return;
 		}
 		String host = Uri.parse(uri).getHost();
-		showSnavDecisionSheet(hasVideo && hasAudio ? "Permitir câmera e microfone?" : hasVideo ? "Permitir câmera?" : "Permitir microfone?",
+		showSitePermissionDialog(hasVideo && hasAudio ? "Permitir câmera e microfone?" : hasVideo ? "Permitir câmera?" : "Permitir microfone?",
             host + (hasVideo && hasAudio ? " solicita acesso à câmera e ao microfone" : hasVideo ? " solicita acesso à câmera" : " solicita acesso ao microfone")
                 + ". Permita apenas se você iniciou uma chamada ou gravação.",
 			"Permitir", "Bloquear", new Runnable() {
@@ -7197,11 +7327,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     ArrayList<String> requested = new ArrayList<>();
                     if (hasVideo) requested.add(android.Manifest.permission.CAMERA);
                     if (hasAudio) requested.add(android.Manifest.permission.RECORD_AUDIO);
-                    geckoEngine.getSession().getPermissionDelegate().onAndroidPermissionsRequest(
-                        geckoEngine.getSession(), requested.toArray(new String[0]), new GeckoSession.PermissionDelegate.Callback() {
+                    requestSiteAndroidPermissions(geckoEngine.getSession(), requested.toArray(new String[0]), new GeckoSession.PermissionDelegate.Callback() {
                             @Override public void grant() { callback.grant(camera, microphone); }
                             @Override public void reject() { callback.reject(); }
-                        });
+                        }, true);
                 }
 			}, new Runnable() {
 				@Override public void run() { callback.reject(); }
@@ -7615,6 +7744,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoEngine = new GeckoEngineController(this, geckoView,
             new GeckoEngineController.Listener() {
                 @Override public void onPageStarted(String uri) {
+                    clearTransientPermissionConsent();
                     browserToolbar.reset(tela2.getVisibility() == View.VISIBLE && !isInBrowserFullScreenOrPip());
                     logDiagnostic("Navegação Gecko iniciada: " + safeHostForDiagnostics(uri));
                     loadingPageUrl = uri;

@@ -35,7 +35,7 @@ final class GeckoPromptController implements PromptDelegate {
     private final Supplier<String> currentUri;
     private final BooleanSupplier canShowPrompts;
     private Pending pending;
-    private boolean filePickerInFlight;
+    private final GeckoFilePicker filePicker;
 
     private static final class Pending {
         BasePrompt prompt;
@@ -45,7 +45,13 @@ final class GeckoPromptController implements PromptDelegate {
     }
 
     GeckoPromptController(Activity activity, GeckoSession session, Supplier<String> currentUri, BooleanSupplier canShowPrompts) {
+        this(activity, session, currentUri, canShowPrompts, REQUEST_SITE_FILE, 4112);
+    }
+
+    GeckoPromptController(Activity activity, GeckoSession session, Supplier<String> currentUri,
+            BooleanSupplier canShowPrompts, int fileRequestCode, int cameraPermissionCode) {
         this.activity = activity;
+        this.filePicker = new GeckoFilePicker(activity, fileRequestCode, cameraPermissionCode);
         this.session = session;
         this.currentUri = currentUri;
         this.canShowPrompts = canShowPrompts;
@@ -144,7 +150,8 @@ final class GeckoPromptController implements PromptDelegate {
         String uri = currentUri.get();
         String host = uri == null ? null : Uri.parse(uri).getHost();
         return SnavSnackbar.dialogBuilder(activity)
-            .setTitle(host == null ? "Mensagem do site" : "Site: " + host)
+            .setTitle(uri != null && "moz-extension".equalsIgnoreCase(Uri.parse(uri).getScheme())
+                ? "Mensagem da extensão" : host == null ? "Mensagem do site" : "Site: " + host)
             .setMessage(message);
     }
 
@@ -412,56 +419,51 @@ final class GeckoPromptController implements PromptDelegate {
             .setNegativeButton("Cancelar", (dialog, which) -> finish(request, () -> prompt.confirm(AllowOrDeny.DENY))));
     }
 
-    @Override public GeckoResult<PromptResponse> onFilePrompt(GeckoSession session, FilePrompt prompt) {
-        if (!canPresentFor(session)) return GeckoResult.fromValue(prompt.dismiss());
-        // Directory traversal and direct camera capture need separate, reviewed implementations.
-        if (filePickerInFlight || prompt.type == FilePrompt.Type.FOLDER)
+    @Override public GeckoResult<PromptResponse> onFilePrompt(GeckoSession source, FilePrompt prompt) {
+        if (!canPresentFor(source) || filePicker.isBusy() || prompt.type == FilePrompt.Type.FOLDER)
             return GeckoResult.fromValue(prompt.dismiss());
         Pending request = begin(prompt);
-        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, prompt.type == FilePrompt.Type.MULTIPLE)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        ArrayList<String> types = new ArrayList<>();
-        if (prompt.mimeTypes != null) for (String type : prompt.mimeTypes)
-            if (type != null && type.contains("/")) types.add(type);
-        if (!types.isEmpty()) picker.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
-        try {
-            activity.startActivityForResult(picker, REQUEST_SITE_FILE);
-            filePickerInFlight = true;
-        } catch (ActivityNotFoundException | SecurityException error) {
-            finish(request, prompt::dismiss);
-        }
+        String media = GeckoFilePicker.mediaType(prompt);
+        boolean camera = "image/*".equals(media) || "video/*".equals(media);
+        if (camera && prompt.capture != FilePrompt.Capture.NONE) {
+            launchFilePicker(request, prompt, GeckoFilePicker.Source.CAMERA);
+        } else if (media != null) {
+            String[] labels = camera ? new String[] {"Galeria", "Câmera", "Arquivos"} : new String[] {"Galeria", "Arquivos"};
+            show(request, builder("Selecionar arquivo para enviar")
+                .setItems(labels, (dialog, which) -> launchFilePicker(request, prompt,
+                    which == 0 ? GeckoFilePicker.Source.GALLERY
+                        : camera && which == 1 ? GeckoFilePicker.Source.CAMERA : GeckoFilePicker.Source.FILES))
+                .setNegativeButton("Cancelar", (dialog, which) -> finish(request, prompt::dismiss)));
+        } else launchFilePicker(request, prompt, GeckoFilePicker.Source.FILES);
         return request.result;
     }
 
-    boolean onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode != REQUEST_SITE_FILE) return false;
-        filePickerInFlight = false;
-        Pending request = pending;
-        if (request == null || !(request.prompt instanceof FilePrompt)) return true;
-        FilePrompt prompt = (FilePrompt) request.prompt;
-        if (resultCode != Activity.RESULT_OK || data == null) {
-            finish(request, prompt::dismiss);
-            return true;
+    private void launchFilePicker(Pending request, FilePrompt prompt, GeckoFilePicker.Source source) {
+        if (pending != request) return;
+        // Choosing a source must hide only the source dialog, not complete its Gecko request.
+        if (request.dialog != null) {
+            request.dialog.setOnCancelListener(null);
+            request.dialog.setOnDismissListener(null);
+            request.dialog.dismiss();
+            request.dialog = null;
         }
-        ArrayList<Uri> selected = new ArrayList<>();
-        if (data.getClipData() != null) {
-            for (int i = 0; i < data.getClipData().getItemCount(); i++)
-                selected.add(data.getClipData().getItemAt(i).getUri());
-        } else if (data.getData() != null) selected.add(data.getData());
-        // Accept only content selected through the Android picker, never arbitrary file/network URIs.
-        selected.removeIf(uri -> uri == null || !"content".equals(uri.getScheme()));
-        if (selected.isEmpty() || (prompt.type == FilePrompt.Type.SINGLE && selected.size() != 1)) {
-            finish(request, prompt::dismiss);
-        } else {
-            // A provider can revoke its grant before Gecko resolves the content URI.
-            finish(request, () -> prompt.confirm(activity, selected.toArray(new Uri[0])));
-        }
-        return true;
+        filePicker.start(prompt, source, () -> pending == request, files -> {
+            if (files == null) finish(request, prompt::dismiss);
+            else finish(request, () -> prompt.confirm(activity, files));
+        });
     }
+
+    boolean hasExternalFileRequest() { return filePicker.isBusy(); }
+
+    boolean onActivityResult(int requestCode, int resultCode, Intent data) {
+        return filePicker.onActivityResult(requestCode, resultCode, data);
+    }
+
+    boolean onRequestPermissionsResult(int requestCode) { return filePicker.onPermissionResult(requestCode); }
 
     void close() {
         cancelPending();
+        filePicker.close();
         for (GeckoSession s : attachedSessions) {
             s.setPromptDelegate(null);
         }

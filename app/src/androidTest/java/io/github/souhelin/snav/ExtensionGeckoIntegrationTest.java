@@ -199,6 +199,41 @@ public class ExtensionGeckoIntegrationTest {
         assertTrue("O ícone da extensão deve carregar sem a tintura do símbolo genérico", loaded.get());
     }
 
+    @Test public void extensionPopupOwnsChoiceDelegateAndClosesPendingChoiceWithItsSession() throws Exception {
+        decide(true);
+        WebExtension installed = await(() -> controller.install(Uri.fromFile(signed).toString(),
+            WebExtensionController.INSTALLATION_METHOD_FROM_FILE));
+        AtomicReference<ExtensionManager> manager = new AtomicReference<>();
+        scenario.onActivity(activity -> manager.set((ExtensionManager) SitePermissionsTest.field(activity, "extensionManager")));
+        org.mozilla.geckoview.GeckoSession popup = await(() -> manager.get().onOpenPopup(installed, null));
+        assertNotNull(popup);
+        scenario.onActivity(activity -> {
+            assertTrue(popup.getPromptDelegate() instanceof GeckoPromptController);
+            GeckoPromptController prompts = (GeckoPromptController) popup.getPromptDelegate();
+            assertSame(prompts, SitePermissionsTest.field(manager.get(), "popupPrompts"));
+            ChoicePromptTest.Prompt choice = new ChoicePromptTest.Prompt(
+                org.mozilla.geckoview.GeckoSession.PromptDelegate.ChoicePrompt.Type.SINGLE,
+                ChoicePromptTest.choice("a", true, false, false), ChoicePromptTest.choice("b", false, false, false));
+            popup.getPromptDelegate().onChoicePrompt(popup, choice);
+            androidx.appcompat.app.AlertDialog dialog = ChoicePromptTest.dialog(prompts);
+            assertTrue(dialog.isShowing());
+            ChoicePromptTest.click(ChoicePromptTest.list(dialog), 1);
+            assertArrayEquals(new String[] {"b"}, choice.confirmed);
+            ChoicePromptTest.Prompt pending = new ChoicePromptTest.Prompt(
+                org.mozilla.geckoview.GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE,
+                ChoicePromptTest.choice("a", true, false, false));
+            popup.getPromptDelegate().onChoicePrompt(popup, pending);
+            manager.get().setActive(false);
+            assertEquals(1, pending.dismissals);
+        });
+        INSTRUMENTATION.waitForIdleSync();
+        scenario.onActivity(activity -> {
+            assertFalse(popup.isOpen());
+            assertNull(SitePermissionsTest.field(manager.get(), "popupPrompts"));
+            manager.get().setActive(true);
+        });
+    }
+
     private static android.view.View findText(android.view.View root, String text) {
         if (root instanceof android.widget.TextView
             && text.contentEquals(((android.widget.TextView) root).getText())) return root;

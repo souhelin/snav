@@ -47,6 +47,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private final Map<String, WebExtension.Action> pageOverrides = new LinkedHashMap<>();
     private com.google.android.material.bottomsheet.BottomSheetDialog popupDialog;
     private String popupId;
+    private GeckoPromptController popupPrompts;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Runnable> pendingDenials = new ArrayList<>();
@@ -96,8 +97,17 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         active = value;
         if (!value) {
             denyPending();
-            if (popupDialog != null) popupDialog.dismiss();
+            if (popupPrompts != null) popupPrompts.cancelChoicePrompt();
+            if (popupDialog != null && (popupPrompts == null || !popupPrompts.hasExternalFileRequest())) popupDialog.dismiss();
         }
+    }
+
+    boolean onActivityResult(int requestCode, int resultCode, Intent data) {
+        return popupPrompts != null && popupPrompts.onActivityResult(requestCode, resultCode, data);
+    }
+
+    boolean onRequestPermissionsResult(int requestCode) {
+        return popupPrompts != null && popupPrompts.onRequestPermissionsResult(requestCode);
     }
 
     void close() {
@@ -608,9 +618,14 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 return GeckoResult.deny();
             }
         });
+        final GeckoPromptController prompts = new GeckoPromptController(a, popup,
+            () -> extension.metaData.baseUrl, () -> owner() != null && sheet.isShowing(), 4111, 4113);
+        popupPrompts = prompts;
         popup.open(runtime);
         view.setSession(popup);
         sheet.setOnDismissListener(ignored -> {
+            prompts.close();
+            if (popupPrompts == prompts) popupPrompts = null;
             view.releaseSession(); popup.close();
             if (popupDialog == sheet) { popupDialog = null; popupId = null; }
         });
