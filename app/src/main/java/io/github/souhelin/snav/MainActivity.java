@@ -2895,6 +2895,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             showFeedback("A imagem usa um endereço local ou não suportado; suas ações não estão disponíveis.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
     }
 
+    private void copyContextAddress(String value) { copyContextText("Endereço", value); }
+
     private void copyContextText(String label, String value) {
         try {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
