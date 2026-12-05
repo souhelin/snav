@@ -139,11 +139,18 @@ public class WebContextActionsTest {
                 assertEquals(4, dialog.getListView().getAdapter().getCount());
                 dialog.getListView().performItemClick(null, 1, 1);
                 dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(a -> {
                 assertEquals("google", prefs.getString(SearchEngine.PREFERENCE, "google"));
                 invoke(a, "chooseSearchEngine", new Class<?>[0]);
-                dialog = lastDialog(a);
+                AlertDialog dialog = lastDialog(a);
                 dialog.getListView().performItemClick(null, 1, 1);
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            });
+            // AlertController dispatches button listeners through its main-thread Handler.
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(a -> {
                 assertEquals("brave", prefs.getString(SearchEngine.PREFERENCE, "google"));
                 assertEquals("Mecanismo padrão: Brave Search", ((android.widget.TextView) field(a, "searchEngineSummary")).getText().toString());
                 assertEquals(SearchEngine.BRAVE.searchUrl("teste"), invoke(a, "buildSearchUrl", new Class<?>[]{String.class}, "teste"));
