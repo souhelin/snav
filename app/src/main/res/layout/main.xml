@@ -413,22 +413,33 @@
                             android:textSize="14sp" />
                     </LinearLayout>
 
+                    <androidx.coordinatorlayout.widget.CoordinatorLayout
+                        android:id="@+id/translation_offer_host"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|center_horizontal"
+                        android:visibility="gone" />
                 </FrameLayout>
             </LinearLayout>
         </LinearLayout>
 
         <!-- Browser tools -->
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/tela3"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:background="?android:attr/colorBackground">
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical">
             <ScrollView
                 android:id="@+id/vscroll1"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
                 android:fillViewport="true"
                 android:scrollbars="none">
 
@@ -605,7 +616,36 @@
                         app:iconTint="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
             </ScrollView>
-        </LinearLayout>
+            <com.google.android.material.search.SearchBar
+                android:id="@+id/settings_search_bar"
+                style="@style/Widget.Material3.SearchBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="12dp"
+                android:hint="Pesquisar configurações"
+                android:contentDescription="Pesquisar configurações"
+                app:navigationIcon="@drawable/ms_search" />
+            </LinearLayout>
+            <com.google.android.material.search.SearchView
+                android:id="@+id/settings_search_view"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:hint="Pesquisar configurações">
+                <ScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:fillViewport="true">
+                    <LinearLayout
+                        android:id="@+id/settings_search_results"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp" />
+                </ScrollView>
+            </com.google.android.material.search.SearchView>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- Dedicated MD3 Search Screen -->

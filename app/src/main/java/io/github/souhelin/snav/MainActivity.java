@@ -135,7 +135,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private LinearLayout linear1;
 	private LinearLayout tela1;
 	private LinearLayout tela2;
-	private LinearLayout tela3;
+	private FrameLayout tela3;
+    private SettingsSearchController settingsSearch;
+    private TranslationOfferController translationOffers;
+    private volatile long translationDocumentEpoch;
 	private TextView text_icon;
 	private LinearLayout linear_barra_pesquisa;
 	private EditText edittext1;
@@ -244,6 +247,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             showScreen(_savedInstanceState.getInt("snav_visible_screen", 1));
         }
 		addDiagnosticMenuAction();
+        setupSettingsSearch();
 		showPendingCrashReport();
         if (_savedInstanceState != null && _savedInstanceState.getBoolean(STATE_EXTERNAL_RETURN, false)
             && geckoEngine != null) externalReturnSession = geckoEngine.getSession();
@@ -1490,6 +1494,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		logDiagnostic("Ciclo de vida: onDestroy; isFinishing=" + isFinishing());
         if (externalLinkDialog != null) externalLinkDialog.dismiss();
         externalLinkDialog = null;
+        if (translationOffers != null) translationOffers.close();
+        if (settingsSearch != null) settingsSearch.close();
         if (geckoPrompts != null) geckoPrompts.close();
         if (browserToolbar != null) browserToolbar.cancel();
 		if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
@@ -1607,6 +1613,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			showFeedback("Abra uma página HTTPS para traduzir", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			return;
 		}
+        final GeckoSession translatingSession = geckoEngine.getSession();
+        final String translatingUri = geckoEngine.getCurrentUri();
+        final long documentEpoch = translationDocumentEpoch;
 		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
@@ -1720,7 +1729,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 									ArrayAdapter<String> targetAdapter = new ArrayAdapter<>(MainActivity.this, android.R.layout.simple_dropdown_item_1line, targetNames);
 									toInput.setAdapter(targetAdapter);
 									fromInput.setText(sourceNames.get(findLanguageIndex(sourceLanguages, detectedPageLanguage)), false);
-									toInput.setText(targetNames.get(findLanguageIndex(targetLanguages, "pt")), false);
+									toInput.setText(targetNames.get(findLanguageIndex(targetLanguages, TranslationOfferController.supported(targetLanguages, userTranslationLocale().toLanguageTag()))), false);
 									status.setText(detectedPageLanguage == null
 										? "Selecione o idioma da página"
 										: "Idioma detectado: " + detectedPageLanguage);
@@ -1743,6 +1752,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		translate.setOnClickListener(new View.OnClickListener() {
 			@Override public void onClick(View view) {
 				if (sourceLanguages.isEmpty() || targetLanguages.isEmpty() || geckoEngine == null) return;
+                if (documentEpoch != translationDocumentEpoch || translatingSession != geckoEngine.getSession()
+                    || !translatingUri.equals(geckoEngine.getCurrentUri())) { sheet.dismiss(); return; }
 				int fromIndex = sourceNames.indexOf(fromInput.getText().toString());
 				int toIndex = targetNames.indexOf(toInput.getText().toString());
 				if (fromIndex < 0 || toIndex < 0) {
@@ -1759,8 +1770,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				translate.setEnabled(false);
 				translationHandler.post(new Runnable() {
 					@Override public void run() {
-						if (isFinishing() || isDestroyed() || geckoEngine == null) return;
-						geckoEngine.getSession().getSessionTranslation().translate(from, to,
+						if (isFinishing() || isDestroyed() || documentEpoch != translationDocumentEpoch) return;
+						translatingSession.getSessionTranslation().translate(from, to,
 							new TranslationsController.SessionTranslation.TranslationOptions.Builder().downloadModel(true).build()
 						).accept(
 							new GeckoResult.Consumer<Void>() {
@@ -1794,8 +1805,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				if (geckoEngine == null) return;
 				translationHandler.post(new Runnable() {
 					@Override public void run() {
-						if (isFinishing() || isDestroyed() || geckoEngine == null) return;
-						geckoEngine.getSession().getSessionTranslation().restoreOriginalPage().accept(
+						if (isFinishing() || isDestroyed() || documentEpoch != translationDocumentEpoch) return;
+						translatingSession.getSessionTranslation().restoreOriginalPage().accept(
 							new GeckoResult.Consumer<Void>() {
 								@Override public void accept(Void ignored) {
 									runOnUiThread(new Runnable() {
@@ -2163,6 +2174,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             dismissHomeSearchKeyboard();
             searchScreenOverlay.setVisibility(View.GONE);
         }
+        if (screen != 3 && settingsSearch != null) settingsSearch.close();
         if (screen != 2 && geckoPrompts != null) geckoPrompts.cancelPending();
         if (screen != 2 && isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         tela1.setVisibility(screen == 1 ? View.VISIBLE : View.GONE);
@@ -2185,6 +2197,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void updateBrowserActivity() {
+        refreshTranslationOffer();
         if (geckoEngine != null) {
             boolean keepActiveInPip = activityStarted && isInPictureInPictureMode();
             geckoEngine.setActive((activityResumed || keepActiveInPip)
@@ -2266,6 +2279,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void updateTopBar() {
+        refreshTranslationOffer();
         if (linear_b == null || tela1 == null || text_barra == null) return;
         boolean browser = tela2.getVisibility() == View.VISIBLE;
         linear_b.setClickable(browser);
@@ -2934,22 +2948,31 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     GeckoSession session,
                     TranslationsController.SessionTranslation.TranslationState state
                 ) {
-                    if (state != null && state.detectedLanguages != null
-                        && state.detectedLanguages.docLangTag != null) {
-                        String lang = state.detectedLanguages.docLangTag;
-                        if (geckoEngine != null) {
-                            geckoEngine.setDetectedLanguage(session, lang);
-                            if (session == geckoEngine.getSession()) {
-                                detectedPageLanguage = lang;
-                            }
-                        }
-                    }
+                    final long epoch = translationDocumentEpoch;
+                    runOnUiThread(() -> {
+                        if (epoch != translationDocumentEpoch || isFinishing() || isDestroyed() || geckoEngine == null || !geckoEngine.ownsSession(session)) return;
+                        String lang = state == null || state.detectedLanguages == null ? null : state.detectedLanguages.docLangTag;
+                        geckoEngine.setDetectedLanguage(session, lang);
+                        if (session == geckoEngine.getSession()) detectedPageLanguage = lang;
+                        if (translationOffers != null) translationOffers.stateChanged(session, geckoEngine.getCurrentUri(session), state);
+                    });
                 }
+                @Override public void onOfferTranslate(GeckoSession session) { offerTranslation(session); }
+                @Override public void onExpectedTranslate(GeckoSession session) { offerTranslation(session); }
             });
+    }
+
+    private void offerTranslation(GeckoSession source) {
+        final long epoch = translationDocumentEpoch;
+        runOnUiThread(() -> {
+            if (epoch == translationDocumentEpoch && !isFinishing() && !isDestroyed() && geckoEngine != null && geckoEngine.ownsSession(source)
+                && translationOffers != null) translationOffers.offered(source, geckoEngine.getCurrentUri(source));
+        });
     }
 
     private void disposeTabSessionDelegates(GeckoSession targetSession) {
         if (targetSession == null) return;
+        if (translationOffers != null) translationOffers.detach(targetSession);
         if (geckoPrompts != null) geckoPrompts.detachSession(targetSession);
         if (extensionManager != null) extensionManager.detachSession(targetSession);
         targetSession.setPermissionDelegate(null);
@@ -4080,6 +4103,102 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void resizeCentered(View view, int width) {
         android.view.ViewGroup.LayoutParams params = view.getLayoutParams();
         if (params.width != width) { params.width = width; view.setLayoutParams(params); }
+    }
+
+    private void setupSettingsSearch() {
+        settingsSearch = new SettingsSearchController(this, findViewById(R.id.settings_search_bar),
+            findViewById(R.id.settings_search_view), findViewById(R.id.settings_search_results), this::settingsSearchEntries);
+    }
+
+    private List<SettingsSearchController.Entry> settingsSearchEntries() {
+        List<SettingsSearchController.Entry> entries = new ArrayList<>();
+        LinearLayout parent = findViewById(R.id.linear33);
+        for (String[] destination : new String[][] {{"Aparência", "appearance"}, {"Privacidade e conteúdo", "privacy"}}) {
+            LinearLayout contents = findViewById("appearance".equals(destination[1]) ? R.id.tools_appearance : R.id.tools_privacy);
+            String title = destination[0];
+            entries.add(new SettingsSearchController.Entry(title, "Configurações", "",
+                () -> openToolDestinationPanel(parent, contents, title)));
+            collectSettingsSearchEntries(contents, title, "", entries, target -> {
+                openToolDestinationPanel(parent, contents, title);
+                focusSettingSearchResult(target);
+            }, true);
+        }
+        collectSettingsSearchEntries(parent, "Configurações", "", entries, this::focusSettingSearchResult, true);
+        java.util.LinkedHashMap<String, SettingsSearchController.Entry> unique = new java.util.LinkedHashMap<>();
+        for (SettingsSearchController.Entry entry : entries) unique.putIfAbsent(entry.title, entry);
+        return new ArrayList<>(unique.values());
+    }
+
+    private void collectSettingsSearchEntries(View view, String section, String context,
+            List<SettingsSearchController.Entry> entries, java.util.function.Consumer<View> navigate, boolean root) {
+        if (!root && view.getVisibility() != View.VISIBLE) return;
+        if (view.getId() == R.id.linear_tela3_base) return;
+        if (view.isEnabled() && (view.hasOnClickListeners() || view instanceof android.widget.CompoundButton)) {
+            ArrayList<String> labels = new ArrayList<>();
+            collectSettingLabels(view, labels);
+            if (!labels.isEmpty()) entries.add(new SettingsSearchController.Entry(labels.get(0), section,
+                context + " " + android.text.TextUtils.join(" ", labels), () -> navigate.accept(view)));
+            return;
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            if (group.getChildCount() > 0 && group.getChildAt(0) instanceof TextView && !group.getChildAt(0).isClickable())
+                context += " " + ((TextView) group.getChildAt(0)).getText();
+            for (int i = 0; i < group.getChildCount(); i++)
+                collectSettingsSearchEntries(group.getChildAt(i), section, context, entries, navigate, false);
+        }
+    }
+
+    private void collectSettingLabels(View view, List<String> labels) {
+        if (view instanceof TextView && ((TextView) view).getText().length() > 0) labels.add(((TextView) view).getText().toString());
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) collectSettingLabels(group.getChildAt(i), labels);
+        }
+    }
+
+    private void focusSettingSearchResult(View target) {
+        target.post(() -> {
+            android.graphics.Rect rectangle = new android.graphics.Rect(0, 0, target.getWidth(), target.getHeight());
+            target.requestRectangleOnScreen(rectangle, false);
+            target.setFocusableInTouchMode(true);
+            target.requestFocus();
+        });
+    }
+
+    private Locale userTranslationLocale() {
+        return getResources().getConfiguration().getLocales().isEmpty() ? Locale.getDefault()
+            : getResources().getConfiguration().getLocales().get(0);
+    }
+
+    private void refreshTranslationOffer() {
+        if (translationOffers == null || geckoEngine == null || isDestroyed()) return;
+        translationOffers.sync(geckoEngine.getSession(), geckoEngine.getCurrentUri(),
+            activityResumed && activePanel == null && tela2.getVisibility() == View.VISIBLE
+                && !isSearchScreenVisible() && !isInBrowserFullScreenOrPip()
+                && !readerMode && !readerModePending && hasUsablePage());
+    }
+
+    private void setupTranslationOffers() {
+        translationOffers = new TranslationOfferController(this, findViewById(R.id.translation_offer_host), Dados,
+            this::userTranslationLocale, new TranslationOfferController.Backend() {
+                @Override public void languages(java.util.function.Consumer<TranslationsController.RuntimeTranslation.TranslationSupport> success, Runnable failure) {
+                    ensureTranslationThread();
+                    translationHandler.post(() -> TranslationsController.RuntimeTranslation.listSupportedLanguages().accept(
+                        result -> runOnUiThread(() -> success.accept(result)), error -> runOnUiThread(failure)));
+                }
+                @Override public void translate(GeckoSession source, String from, String to, java.util.function.BooleanSupplier valid, Runnable success, Runnable failure) {
+                    ensureTranslationThread();
+                    translationHandler.post(() -> {
+                        if (!valid.getAsBoolean()) return;
+                        try {
+                            source.getSessionTranslation().translate(from, to,
+                                new TranslationsController.SessionTranslation.TranslationOptions.Builder().downloadModel(true).build()).accept(
+                                    result -> runOnUiThread(success), error -> runOnUiThread(failure));
+                        } catch (RuntimeException error) { runOnUiThread(failure); }
+                    });
+                }
+            });
     }
 
     private void setupToolDestinations() {
@@ -7639,6 +7758,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	
 	@Override
 	public void onBackPressed() {
+        if (settingsSearch != null && settingsSearch.handleBack()) return;
         if (isSearchScreenVisible()) {
             closeSearchScreen(true);
             return;
@@ -7755,8 +7875,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         geckoEngine = new GeckoEngineController(this, geckoView,
             new GeckoEngineController.Listener() {
+                @Override public void onDocumentStarted(GeckoSession source, String uri) {
+                    translationDocumentEpoch++;
+                    if (translationOffers != null) translationOffers.navigationStarted(source, uri);
+                }
                 @Override public void onPageStarted(String uri) {
                     clearTransientPermissionConsent();
+                    detectedPageLanguage = null;
                     browserToolbar.reset(tela2.getVisibility() == View.VISIBLE && !isInBrowserFullScreenOrPip());
                     logDiagnostic("Navegação Gecko iniciada: " + safeHostForDiagnostics(uri));
                     loadingPageUrl = uri;
@@ -7946,6 +8071,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoPrompts = new GeckoPromptController(this, geckoEngine.getSession(),
             () -> geckoEngine == null ? null : geckoEngine.getCurrentUri(),
             () -> activityResumed && tela2.getVisibility() == View.VISIBLE && activePanel == null);
+        setupTranslationOffers();
         geckoEngine.setSessionConfigurer(
             this::configureTabSessionDelegates,
             this::disposeTabSessionDelegates);

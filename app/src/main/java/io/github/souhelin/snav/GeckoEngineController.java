@@ -31,6 +31,7 @@ import java.util.function.Consumer;
  */
 public final class GeckoEngineController {
     public interface Listener {
+        default void onDocumentStarted(GeckoSession session, String uri) {}
         default void onPageStarted(String uri) {}
         default void onPageStopped(boolean success) {}
         default void onPageLoadError(String uri) {}
@@ -357,6 +358,9 @@ public final class GeckoEngineController {
                 state.pageLoading = true;
                 state.progress = 8;
                 state.readerable = false;
+                state.detectedLanguage = null;
+                Listener documentListener = GeckoEngineController.this.listener;
+                if (documentListener != null) documentListener.onDocumentStarted(currentSession, uri);
                 if (currentSession == session) {
                     loadingUri = uri;
                     Listener callback = GeckoEngineController.this.listener;
