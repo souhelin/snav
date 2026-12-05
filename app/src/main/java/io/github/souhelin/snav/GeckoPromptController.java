@@ -429,7 +429,9 @@ final class GeckoPromptController implements PromptDelegate {
             launchFilePicker(request, prompt, GeckoFilePicker.Source.CAMERA);
         } else if (media != null) {
             String[] labels = camera ? new String[] {"Galeria", "Câmera", "Arquivos"} : new String[] {"Galeria", "Arquivos"};
-            show(request, builder("Selecionar arquivo para enviar")
+            // AlertController shows its message INSTEAD of the item list when both
+            // are supplied. Keep the origin title, but let the source rows be visible.
+            show(request, builder(null)
                 .setItems(labels, (dialog, which) -> launchFilePicker(request, prompt,
                     which == 0 ? GeckoFilePicker.Source.GALLERY
                         : camera && which == 1 ? GeckoFilePicker.Source.CAMERA : GeckoFilePicker.Source.FILES))

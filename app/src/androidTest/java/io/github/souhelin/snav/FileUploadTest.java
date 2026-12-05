@@ -59,6 +59,44 @@ public class FileUploadTest {
         } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
     }
 
+    /** A programmatic performItemClick can invoke a detached/hidden list and miss UI regressions. */
+    private static void tapVisibleSource(ActivityScenario<MainActivity> scenario,
+            GeckoPromptController prompts, String label) {
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        long deadline = android.os.SystemClock.uptimeMillis() + 5000;
+        do {
+            scenario.onActivity(activity -> {
+                bounds.setEmpty();
+                androidx.appcompat.app.AlertDialog dialog = ChoicePromptTest.dialog(prompts);
+                if (dialog == null || !dialog.isShowing() || !dialog.getWindow().getDecorView().hasWindowFocus()) return;
+                android.widget.ListView list = dialog.getListView();
+                for (int i = 0; i < list.getChildCount(); i++) {
+                    android.view.View row = list.getChildAt(i);
+                    android.widget.TextView text = row.findViewById(android.R.id.text1);
+                    if (text != null && label.contentEquals(text.getText()) && row.isShown()) {
+                        row.getGlobalVisibleRect(bounds);
+                        if (!bounds.isEmpty()) {
+                            int[] screen = new int[2]; row.getLocationOnScreen(screen);
+                            bounds.offsetTo(screen[0], screen[1]);
+                        }
+                        return;
+                    }
+                }
+            });
+            if (!bounds.isEmpty()) break;
+            android.os.SystemClock.sleep(25);
+        } while (android.os.SystemClock.uptimeMillis() < deadline);
+        assertFalse("A opção deve estar visível e tocável: " + label, bounds.isEmpty());
+        long time = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent down = android.view.MotionEvent.obtain(time, time,
+            android.view.MotionEvent.ACTION_DOWN, bounds.centerX(), bounds.centerY(), 0);
+        android.view.MotionEvent up = android.view.MotionEvent.obtain(time, time + 50,
+            android.view.MotionEvent.ACTION_UP, bounds.centerX(), bounds.centerY(), 0);
+        try { INSTRUMENTATION.sendPointerSync(down); INSTRUMENTATION.sendPointerSync(up); }
+        finally { down.recycle(); up.recycle(); }
+        INSTRUMENTATION.waitForIdleSync();
+    }
+
     @Test public void intentsRespectMimeMultiplicityAndPhotoPicker() {
         Prompt image = new Prompt(FilePrompt.Type.SINGLE, FilePrompt.Capture.NONE, "image/png");
         Intent file = GeckoFilePicker.pickerIntent(image, GeckoFilePicker.Source.FILES);
@@ -102,9 +140,8 @@ public class FileUploadTest {
                     prompts[0] = new GeckoPromptController(activity, session, () -> "https://example.test", () -> true);
                     original[0] = bind(activity, prompts[0]);
                     prompts[0].onFilePrompt(session, prompt);
-                    androidx.appcompat.app.AlertDialog dialog = ChoicePromptTest.dialog(prompts[0]);
-                    dialog.getListView().performItemClick(null, 0, 0); // Galeria
                 });
+                tapVisibleSource(scenario, prompts[0], "Galeria");
                 assertTrue(prompt.done.await(15, TimeUnit.SECONDS));
                 assertNotNull(launched.get());
                 assertEquals(android.os.Build.VERSION.SDK_INT >= 33 ? MediaStore.ACTION_PICK_IMAGES
@@ -115,6 +152,50 @@ public class FileUploadTest {
                 assertEquals("file", prompt.files[0].getScheme());
                 File staged = new File(prompt.files[0].getPath());
                 assertEquals("original-name.png", staged.getName());
+                assertEquals(4, staged.length());
+                staged.delete(); staged.getParentFile().delete();
+            } finally {
+                INSTRUMENTATION.removeMonitor(monitor);
+                scenario.onActivity(activity -> {
+                    if (original[0] != null) bind(activity, original[0]);
+                    if (prompts[0] != null) prompts[0].close();
+                });
+            }
+        }
+    }
+
+    @Test public void unrestrictedUploadShowsTouchableFilesAndDeliversSelectedDocument() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            Uri uri = Uri.parse("content://io.github.souhelin.snav.test.uploadfixture/selected");
+            AtomicReference<Intent> launched = new AtomicReference<>();
+            Instrumentation.ActivityMonitor monitor = new Instrumentation.ActivityMonitor() {
+                @Override public Instrumentation.ActivityResult onStartActivity(Intent intent) {
+                    launched.set(intent);
+                    return new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                }
+            };
+            INSTRUMENTATION.addMonitor(monitor);
+            GeckoPromptController[] prompts = new GeckoPromptController[1];
+            GeckoPromptController[] original = new GeckoPromptController[1];
+            Prompt prompt = new Prompt(FilePrompt.Type.SINGLE, FilePrompt.Capture.NONE);
+            try {
+                scenario.onActivity(activity -> {
+                    GeckoSession session = new GeckoSession();
+                    prompts[0] = new GeckoPromptController(activity, session, () -> "https://example.test", () -> true);
+                    original[0] = bind(activity, prompts[0]);
+                    prompts[0].onFilePrompt(session, prompt);
+                    assertFalse("Abrir a lista não deve concluir o pedido", prompt.isComplete());
+                });
+                tapVisibleSource(scenario, prompts[0], "Arquivos");
+                assertTrue(prompt.done.await(15, TimeUnit.SECONDS));
+                assertNotNull(launched.get());
+                assertEquals(Intent.ACTION_OPEN_DOCUMENT, launched.get().getAction());
+                assertEquals("*/*", launched.get().getType());
+                assertEquals(0, prompt.dismissals);
+                assertNotNull(prompt.files);
+                assertEquals(1, prompt.files.length);
+                File staged = new File(prompt.files[0].getPath());
                 assertEquals(4, staged.length());
                 staged.delete(); staged.getParentFile().delete();
             } finally {

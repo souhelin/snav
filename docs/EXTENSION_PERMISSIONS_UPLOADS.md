@@ -46,3 +46,20 @@ Grants de captura são revogados após o retorno. Cópias/capturas concluídas p
 Testes novos cobrem intents/filtros, Photo Picker, cópia de content URI sem `_data`, saída de câmera com retorno nulo, rejeição de `file://` externo, confirmação anterior à permissão Android, ausência de diálogo em autoplay, descarte de consentimento e delegates/cancelamento em sessão real de extensão instalada. Os testes de câmera interceptam o Intent e simulam a gravação: não substituem câmera física. Um ContentProvider exclusivo do APK de testes expõe apenas quatro bytes sintéticos e nome fixo, sem `_data`; não é incluído no app distribuído. Os testes de permissão usam uma origem HTTPS de fixture no delegate; não desativam TLS nem usam servidor remoto.
 
 Ainda requerem testes manuais: provedores cloud de terceiros, lentes frontal/traseira em fabricantes distintos, hardware de áudio/vídeo, seleção muito grande, TalkBack, fontes grandes e extensão específica do relato (não informada).
+
+### Correção do seletor de origem — 05/12/2026
+
+O diálogo de upload configurava `setMessage` junto com `setItems`. No
+AlertController usado pelo AppCompat/Material, uma mensagem ocupa o painel que
+receberia a lista: a janela abria, mas Galeria/Câmera/Arquivos não ficavam tocáveis.
+O pedido de arquivo agora usa a mesma lista e o mesmo título de origem, sem a
+mensagem concorrente. Não se alteraram permissões, cores, ícones, layouts, APIs
+Gecko, consentimento, grants ou o tratamento de arquivos selecionados.
+
+O teste de galeria agora espera uma linha visível, com foco e bounds reais, e
+injeta um toque nela antes de verificar o Intent de mídia e o arquivo devolvido
+ao Gecko. Um novo teste faz o mesmo para Arquivos em upload sem `accept`,
+verificando `ACTION_OPEN_DOCUMENT` e a entrega dos bytes selecionados. Isso evita
+o falso positivo de `performItemClick` em uma lista oculta/desanexada. Os testes
+interceptam a Activity externa e devolvem URI de fixture: cobrem o lançamento e o
+retorno, mas não substituem uso manual de galerias/provedores cloud de terceiros.
