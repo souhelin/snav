@@ -114,8 +114,9 @@ final class SettingsSearchController {
     }
 
     void close() {
-        search.clearFocusAndHideKeyboard();
+        // Do not hide a page/form keyboard when this unrelated search was never open.
+        if (search.isShowing() || search.getEditText().hasFocus()) search.clearFocusAndHideKeyboard();
         search.setVisible(false);
-        search.setText("");
+        if (search.getText().length() > 0) search.setText("");
     }
 }
