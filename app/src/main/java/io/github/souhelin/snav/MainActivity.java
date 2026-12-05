@@ -316,7 +316,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             createBrowserTab(url);
         } else {
             // Never discard the requested link when the tab limit has been reached.
-            Toast.makeText(this, "Limite de abas atingido. Abrindo na aba atual.", Toast.LENGTH_SHORT).show();
+            showFeedback("Limite de abas atingido. Abrindo na aba atual.", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
             exitReaderMode();
             loadUrlWithPrivacyHeaders(url);
             showScreen(2);
@@ -1314,12 +1314,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				(ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
 			if (clipboard == null) return false;
 			clipboard.setPrimaryClip(ClipData.newPlainText("Snav diagnóstico", report.toString()));
-			Toast.makeText(this, "Diagnóstico copiado. Revise o conteúdo antes de compartilhar.",
-				Toast.LENGTH_LONG).show();
+			showFeedback("Diagnóstico copiado. Revise o conteúdo antes de compartilhar.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return true;
 		} catch (Exception error) {
 			android.util.Log.e("SnavDiagnostic", "Falha ao copiar diagnóstico", error);
-			Toast.makeText(this, "Não foi possível copiar o diagnóstico", Toast.LENGTH_LONG).show();
+			showFeedback("Não foi possível copiar o diagnóstico", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return false;
 		}
 	}
@@ -1401,6 +1400,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	protected void onResume() {
 		super.onResume();
         activityResumed = true;
+        SnavSnackbar.onResume(this);
         if (fullScreenController != null) {
             fullScreenController.onActivityVisibilityChanged(true);
         }
@@ -1421,6 +1421,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	@Override
 	protected void onPause() {
         activityResumed = false;
+        SnavSnackbar.onPause(this);
         if (browserToolbar != null) browserToolbar.cancel();
         if (extensionManager != null) extensionManager.setActive(false);
         updateBrowserActivity();
@@ -1591,10 +1592,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
 	private void showTranslationBottomSheet() {
 		if (geckoEngine == null || !isSecureOrigin(geckoEngine.getCurrentUri())) {
-			Toast.makeText(this, "Abra uma página HTTPS para traduzir", Toast.LENGTH_SHORT).show();
+			showFeedback("Abra uma página HTTPS para traduzir", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			return;
 		}
-		final BottomSheetDialog sheet = new BottomSheetDialog(this);
+		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(28));
@@ -1754,7 +1755,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 								@Override public void accept(Void ignored) {
 									runOnUiThread(new Runnable() {
 										@Override public void run() {
-											if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Tradução iniciada", Toast.LENGTH_SHORT).show();
+											if (!isFinishing() && !isDestroyed()) showFeedback("Tradução iniciada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 											sheet.dismiss();
 										}
 									});
@@ -1807,10 +1808,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private void showReaderOptionsBottomSheet() {
 		final String current = geckoEngine == null ? null : geckoEngine.getCurrentUri();
 		if (current == null || !isSecureOrigin(current)) {
-			Toast.makeText(this, "Abra uma página HTTPS para usar o modo de leitura", Toast.LENGTH_SHORT).show();
+			showFeedback("Abra uma página HTTPS para usar o modo de leitura", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			return;
 		}
-		final BottomSheetDialog sheet = new BottomSheetDialog(this);
+		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(28));
@@ -1860,7 +1861,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		if (geckoEngine == null || !isSecureOrigin(sourceUri)) {
 			readerModePending = false;
 			readerOriginalUri = null;
-			Toast.makeText(this, "Não foi possível preparar a página para leitura", Toast.LENGTH_LONG).show();
+			showFeedback("Não foi possível preparar a página para leitura", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return;
 		}
 		final GeckoSession sourceSession = geckoEngine.getSession();
@@ -1955,7 +1956,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		readerModePending = false;
 		readerOriginalUri = null;
 		updateTopBar();
-		Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+		showFeedback(message, com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 	}
 
 	private void displayReaderContent(String sourceUri, String article) {
@@ -2051,7 +2052,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		}
 		final String current = geckoEngine == null ? null : geckoEngine.getCurrentUri();
 		if (current == null || !isSecureOrigin(current)) {
-			Toast.makeText(this, "Abra uma página HTTPS para usar o modo de leitura", Toast.LENGTH_SHORT).show();
+			showFeedback("Abra uma página HTTPS para usar o modo de leitura", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			return;
 		}
 		if (!readerModePending) {
@@ -2634,7 +2635,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void showShortcutMenu(final BrowserLibraryStore.Entry entry, final boolean pinned) {
-        final BottomSheetDialog sheet = new BottomSheetDialog(this);
+        final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(22), dp(8), dp(22), dp(24));
@@ -2678,7 +2679,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 addMenuSheetRow(root, R.drawable.ms_history, "Remover dos recentes", true, new Runnable() {
                     @Override public void run() {
                         sheet.dismiss(); browserLibraryStore.removeHistory(entry.url); refreshHomeShortcuts();
-                        Toast.makeText(MainActivity.this, "Página removida dos recentes", Toast.LENGTH_SHORT).show();
+                        showFeedback("Página removida dos recentes", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                     }
                 });
             }
@@ -2742,7 +2743,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (entry != null) url.setText(entry.url);
         urlLayout.addView(url, new LinearLayout.LayoutParams(-1, -2));
         content.addView(urlLayout, new LinearLayout.LayoutParams(-1, -2));
-        final androidx.appcompat.app.AlertDialog dialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        final androidx.appcompat.app.AlertDialog dialog = SnavSnackbar.dialogBuilder(this)
             .setTitle(entry == null ? "Adicionar site" : "Editar página fixada")
             .setView(content).setNegativeButton("Cancelar", null).setPositiveButton("Salvar", null).create();
         dialog.setOnShowListener(new DialogInterface.OnShowListener() {
@@ -2763,7 +2764,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                         }
                         Dados.edit().putBoolean("home_shortcuts_visible", true).putBoolean("home_show_pinned", true).apply();
                         dialog.dismiss(); refreshHomeShortcuts();
-                        Toast.makeText(MainActivity.this, entry == null ? "Página fixada" : "Página atualizada", Toast.LENGTH_SHORT).show();
+                        showFeedback(entry == null ? "Página fixada" : "Página atualizada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                     }
                 });
             }
@@ -2962,11 +2963,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                                 }, new GeckoResult.Consumer<Throwable>() {
                                     @Override public void accept(Throwable error) {
                                         if (!isFinishing() && !isDestroyed())
-                                            Toast.makeText(MainActivity.this, "Não foi possível baixar o link", Toast.LENGTH_LONG).show();
+                                            showFeedback("Não foi possível baixar o link", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                                     }
                                 });
                     } catch (IllegalArgumentException | IllegalStateException error) {
-                        Toast.makeText(MainActivity.this, "Não foi possível baixar o link", Toast.LENGTH_LONG).show();
+                        showFeedback("Não foi possível baixar o link", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                     }
                 }
             }, null);
@@ -3317,7 +3318,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void createBrowserTab() { createBrowserTab(null); }
 
     private void createBrowserTab(String url) {
-        if (browserTabs.size() >= 12) { Toast.makeText(this, "Você pode abrir até 12 abas", Toast.LENGTH_SHORT).show(); return; }
+        if (browserTabs.size() >= 12) { showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT); return; }
         browserTabs.add(new BrowserTab("Nova aba", url, null));
         updateTabCounter();
         int next = browserTabs.size() - 1;
@@ -3440,7 +3441,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void showMenuBottomSheet() {
         if (isFinishing() || isDestroyed()) return;
         if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
-        final BottomSheetDialog sheet = new BottomSheetDialog(this);
+        final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
         activeMenuSheet = sheet;
         sheet.setOnDismissListener(dialog -> {
             if (activeMenuSheet == sheet) activeMenuSheet = null;
@@ -3520,7 +3521,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
                     if (browserLibraryStore.addBookmark(currentPageTitle, currentUrl))
                         showFeedback("Salvo nos favoritos", null, null);
-                    else Toast.makeText(MainActivity.this, "Não foi possível salvar nos favoritos", Toast.LENGTH_SHORT).show();
+                    else showFeedback("Não foi possível salvar nos favoritos", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                 });
             addMenuCardDivider(pageCard, dividerColor);
             addMenuCardRow(pageCard, R.drawable.ic_site_info_round, "Informações do site", null,
@@ -3708,11 +3709,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
                     if (alreadyPinned) browserLibraryStore.unpin(currentUrl);
                     else if (!browserLibraryStore.pin(currentPageTitle, currentUrl)) {
-                        Toast.makeText(MainActivity.this, "Fixe até 4 páginas", Toast.LENGTH_SHORT).show();
+                        showFeedback("Fixe até 4 páginas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                         return;
                     }
                     refreshHomeShortcuts();
-                    Toast.makeText(MainActivity.this, alreadyPinned ? "Página desafixada" : "Página fixada", Toast.LENGTH_SHORT).show();
+                    showFeedback(alreadyPinned ? "Página desafixada" : "Página fixada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                 });
             addMenuCardDivider(maisExpanded, dividerColor);
             addMenuCardRow(maisExpanded, R.drawable.ms_open_in_browser, "Abrir em outro navegador", null,
@@ -3726,7 +3727,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
                         new ComponentName[] { getComponentName() });
                     try { startActivity(chooser); }
-                    catch (ActivityNotFoundException error) { Toast.makeText(MainActivity.this, "Nenhum navegador disponível", Toast.LENGTH_SHORT).show(); }
+                    catch (ActivityNotFoundException error) { showFeedback("Nenhum navegador disponível", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT); }
                 });
             pageCard.addView(maisExpanded, new LinearLayout.LayoutParams(-1, -2));
 
@@ -4148,7 +4149,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             // Android 8/9 and devices without the browser role use system settings.
             startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
         } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(this, "Abra as configurações do Android para escolher o navegador padrão.", Toast.LENGTH_LONG).show();
+            showFeedback("Abra as configurações do Android para escolher o navegador padrão.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
         }
     }
 
@@ -4589,7 +4590,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         final Runnable triggerNewTab = () -> {
             overflowOverlay.setVisibility(View.GONE);
             if (browserTabs.size() >= 12) {
-                Toast.makeText(MainActivity.this, "Você pode abrir até 12 abas", Toast.LENGTH_SHORT).show();
+                showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                 return;
             }
             hideKeyboard.run();
@@ -5955,7 +5956,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         final int cardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.35f);
         final int dividerColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 108);
 
-        final BottomSheetDialog dialog = new BottomSheetDialog(this);
+        final BottomSheetDialog dialog = SnavSnackbar.track(new BottomSheetDialog(this));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(8), dp(16), dp(24));
@@ -6051,7 +6052,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                             refreshHomeShortcuts();
                             showFeedback("Página fixada nos atalhos", null, null);
                         } else {
-                            Toast.makeText(MainActivity.this, "Você pode fixar até 4 atalhos", Toast.LENGTH_SHORT).show();
+                            showFeedback("Você pode fixar até 4 atalhos", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                         }
                     }
                 });
@@ -6266,7 +6267,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     startActivity(open);
                 } catch (ActivityNotFoundException error) {
-                    Toast.makeText(MainActivity.this, "Nenhum aplicativo disponível para abrir este arquivo", Toast.LENGTH_LONG).show();
+                    showFeedback("Nenhum aplicativo disponível para abrir este arquivo", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                 } catch (SecurityException error) {
                     showFeedback("O Android não autorizou o acesso a este arquivo", null, null);
                 }
@@ -6274,7 +6275,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         });
         item.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View view) {
-                new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
+                SnavSnackbar.dialogBuilder(MainActivity.this)
                     .setTitle("Excluir download?")
                     .setMessage("O arquivo será removido da pasta Downloads")
                     .setNegativeButton("Cancelar", null)
@@ -6287,10 +6288,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                                     if (list.getChildCount() == 0) {
                                         addDownloadsEmptyState(list);
                                     }
-                                    Toast.makeText(MainActivity.this, "Download excluído", Toast.LENGTH_SHORT).show();
-                                } else Toast.makeText(MainActivity.this, "Não foi possível excluir o arquivo", Toast.LENGTH_LONG).show();
+                                    showFeedback("Download excluído", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
+                                } else showFeedback("Não foi possível excluir o arquivo", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                             } catch (SecurityException error) {
-                                Toast.makeText(MainActivity.this, "O Android não autorizou a exclusão deste arquivo", Toast.LENGTH_LONG).show();
+                                showFeedback("O Android não autorizou a exclusão deste arquivo", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                             }
                         }
                     }).show();
@@ -6307,7 +6308,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         picker.addCategory(Intent.CATEGORY_OPENABLE);
         picker.setType("text/html");
         try { startActivityForResult(picker, REQUEST_IMPORT_BOOKMARKS); }
-        catch (ActivityNotFoundException error) { Toast.makeText(this, "Não foi possível abrir o seletor de arquivos", Toast.LENGTH_LONG).show(); }
+        catch (ActivityNotFoundException error) { showFeedback("Não foi possível abrir o seletor de arquivos", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); }
     }
 
     private void exportBookmarks() {
@@ -6316,7 +6317,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         picker.setType("text/html");
         picker.putExtra(Intent.EXTRA_TITLE, "snav-bookmarks.html");
         try { startActivityForResult(picker, REQUEST_EXPORT_BOOKMARKS); }
-        catch (ActivityNotFoundException error) { Toast.makeText(this, "Não foi possível abrir o seletor de arquivos", Toast.LENGTH_LONG).show(); }
+        catch (ActivityNotFoundException error) { showFeedback("Não foi possível abrir o seletor de arquivos", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -6340,18 +6341,18 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 if (activeBookmarksRefreshCallback != null) {
                     activeBookmarksRefreshCallback.run();
                 }
-                Toast.makeText(this, count + " favoritos importados ou já existentes", Toast.LENGTH_LONG).show();
+                showFeedback(count + " favoritos importados ou já existentes", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
             } else if (requestCode == REQUEST_EXPORT_BOOKMARKS) {
                 try (OutputStream output = getContentResolver().openOutputStream(uri)) {
                     if (output == null) throw new IOException("Destino indisponível");
                     output.write(browserLibraryStore.exportBookmarksHtml().getBytes("UTF-8"));
                     output.flush();
                 }
-                Toast.makeText(this, "Favoritos exportados", Toast.LENGTH_LONG).show();
+                showFeedback("Favoritos exportados", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
             }
         } catch (Exception error) {
             logDiagnostic("Falha na importação/exportação de favoritos: " + error.getClass().getSimpleName());
-            Toast.makeText(this, "Não foi possível processar o arquivo", Toast.LENGTH_LONG).show();
+            showFeedback("Não foi possível processar o arquivo", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
         }
     }
 
@@ -6360,7 +6361,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		final Uri pageUri = currentUrl == null ? null : Uri.parse(currentUrl);
 		final String scheme = pageUri == null ? null : pageUri.getScheme();
 		final String host = pageUri == null ? null : pageUri.getHost();
-		final BottomSheetDialog sheet = new BottomSheetDialog(this);
+		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(siteInfoDp(24), siteInfoDp(22), siteInfoDp(24), siteInfoDp(28));
@@ -6404,7 +6405,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		clearData.setOnClickListener(new View.OnClickListener() {
 			@Override public void onClick(View view) {
 				if (host == null || geckoEngine == null) {
-					Toast.makeText(MainActivity.this, "Abra um site para limpar os dados", Toast.LENGTH_SHORT).show();
+					showFeedback("Abra um site para limpar os dados", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 					return;
 				}
 				sheet.dismiss();
@@ -6416,13 +6417,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 						geckoEngine.clearSiteData(host).accept(
 							new GeckoResult.Consumer<Void>() {
 								@Override public void accept(Void ignored) {
-									if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Dados do site removidos", Toast.LENGTH_SHORT).show();
+									if (!isFinishing() && !isDestroyed()) showFeedback("Dados do site removidos", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 								}
 							},
 							new GeckoResult.Consumer<Throwable>() {
 								@Override public void accept(Throwable error) {
 									logDiagnostic("Falha ao limpar dados do site: " + error.getClass().getSimpleName());
-									if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Não foi possível limpar os dados do site", Toast.LENGTH_LONG).show();
+									if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível limpar os dados do site", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 								}
 							}
 						);
@@ -6448,7 +6449,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				sheet.dismiss();
 				Intent settings = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
 				try { startActivity(settings); }
-				catch (ActivityNotFoundException error) { Toast.makeText(MainActivity.this, "Não foi possível abrir as configurações do aplicativo", Toast.LENGTH_SHORT).show(); }
+				catch (ActivityNotFoundException error) { showFeedback("Não foi possível abrir as configurações do aplicativo", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT); }
 			}
 		});
 		ScrollView scroll = new ScrollView(this);
@@ -6523,7 +6524,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             boolean granted = grantResults != null && grantResults.length > 0
                 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
             if (granted) showDownloadsBottomSheet();
-            else Toast.makeText(this, "Permita o acesso aos arquivos para ver os downloads", Toast.LENGTH_LONG).show();
+            else showFeedback("Permita o acesso aos arquivos para ver os downloads", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
         } else if (requestCode == 4104) {
 			boolean granted = grantResults != null && grantResults.length > 0
 				&& grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
@@ -6535,7 +6536,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				if (granted) saveGeckoDownload(response, name);
 				else {
 					closeResponseBody(response);
-					Toast.makeText(this, "Download cancelado. Permita o acesso aos arquivos para baixar.", Toast.LENGTH_LONG).show();
+					showFeedback("Download cancelado. Permita o acesso aos arquivos para baixar.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 				}
 			}
 		}
@@ -6545,17 +6546,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         return com.google.android.material.color.MaterialColors.getColor(this, attribute, getColor(fallback));
     }
 
-    // Material Snackbar handles accessibility-adjusted timeouts and swipe dismissal.
+    // Material handles accessibility-adjusted duration and swipe dismissal.
     void showFeedback(String message, String action, Runnable onAction) {
-        if (isFinishing() || isDestroyed()) return;
-        View root = findViewById(R.id.snav_snackbar_host);
-        if (root == null) return;
-        com.google.android.material.snackbar.Snackbar snackbar =
-            com.google.android.material.snackbar.Snackbar.make(root, message,
-                action == null ? com.google.android.material.snackbar.Snackbar.LENGTH_SHORT
-                    : com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
-        if (action != null && onAction != null) snackbar.setAction(action, view -> onAction.run());
-        snackbar.show();
+        SnavSnackbar.show(this, message, action == null
+            ? com.google.android.material.snackbar.Snackbar.LENGTH_SHORT
+            : com.google.android.material.snackbar.Snackbar.LENGTH_LONG, action, onAction);
+    }
+
+    void showFeedback(String message, int duration) {
+        SnavSnackbar.show(this, message, duration);
     }
 
     private void addDynamicColorPreference() {
@@ -6608,8 +6607,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				Dados.edit().putBoolean("tracker_blocking", checked).apply();
 				if (geckoEngine != null) geckoEngine.setTrackingProtectionEnabled(checked);
 				updateHomePrivacyPill();
-				View anchor = activePanel != null ? activePanel.frame : linear33;
-				com.google.android.material.snackbar.Snackbar.make(anchor, checked ? "Proteção contra rastreamento ativada" : "Proteção contra rastreamento desativada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT).show();
+                showFeedback(checked ? "Proteção contra rastreamento ativada" : "Proteção contra rastreamento desativada",
+                    com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			}
 		});
         LinearLayout privacy = findViewById(R.id.tools_privacy);
@@ -6638,9 +6637,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		toggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
 			@Override public void onCheckedChanged(CompoundButton button, boolean checked) {
 				Dados.edit().putBoolean("do_not_track", checked).apply();
-				com.google.android.material.snackbar.Snackbar.make(linear33,
-					checked ? "Do Not Track ativado" : "Do Not Track desativado",
-					com.google.android.material.snackbar.Snackbar.LENGTH_SHORT).show();
+                showFeedback(checked ? "Do Not Track ativado" : "Do Not Track desativado",
+                    com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			}
 		});
         LinearLayout privacy = findViewById(R.id.tools_privacy);
@@ -6685,14 +6683,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
 		catch (IllegalArgumentException | SecurityException error) {
 			logDiagnostic("Navegação recusada: " + error.getClass().getSimpleName());
-			Toast.makeText(this, "Endereço não permitido. O Snav exige HTTPS.", Toast.LENGTH_LONG).show();
+			showFeedback("Endereço não permitido. O Snav exige HTTPS.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 		}
 	}
 
 					private BottomSheetDialog showSnavDecisionSheet(String titleText, String messageText,
 		String positiveText, String negativeText, final Runnable positiveAction,
 		final Runnable negativeAction) {
-		final BottomSheetDialog sheet = new BottomSheetDialog(this);
+		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(24));
@@ -7074,7 +7072,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoEngine.getSitePermissions(uri).accept(permissions -> {
             if (isFinishing() || isDestroyed() || geckoEngine == null || !isSameOrigin(uri, geckoEngine.getCurrentUri())) return;
             if (permissions == null || permissions.isEmpty()) {
-                new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                SnavSnackbar.dialogBuilder(this)
                     .setTitle("Permissões do site")
                     .setMessage("Nenhuma permissão de conteúdo armazenada para este site. Câmera e microfone também dependem das permissões do Android.")
                     .setPositiveButton("Fechar", null).show();
@@ -7088,7 +7086,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 labels[i] = storedPermissionLabel(p.permission) + " · " + value
                     + (p.thirdPartyOrigin == null ? "" : " · " + p.thirdPartyOrigin);
             }
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("Permissões do site")
+            SnavSnackbar.dialogBuilder(this).setTitle("Permissões do site")
                 .setItems(labels, (dialog, index) -> {
                     GeckoSession.PermissionDelegate.ContentPermission p = permissions.get(index);
                     if (p.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE
@@ -7098,7 +7096,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     }
                     String[] actions = p.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING
                         ? new String[]{"Bloquear"} : new String[]{"Bloquear", "Perguntar novamente"};
-                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                    SnavSnackbar.dialogBuilder(this)
                         .setTitle(storedPermissionLabel(p.permission)).setItems(actions, (d, action) -> {
                             if (geckoEngine == null || !isSameOrigin(uri, geckoEngine.getCurrentUri())) return;
                             geckoEngine.setSitePermission(p, action == 0
@@ -7223,7 +7221,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		try {
 			startActivity(new Intent(Intent.ACTION_VIEW, uri));
 		} catch (ActivityNotFoundException error) {
-			Toast.makeText(this, "Nenhum aplicativo disponível para abrir este endereço", Toast.LENGTH_SHORT).show();
+			showFeedback("Nenhum aplicativo disponível para abrir este endereço", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 		}
 	}
 
@@ -7252,13 +7250,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     persistBrowserTabs();
                     refreshHomeShortcuts();
                     updateTopBar();
-					if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Dados de navegação removidos", Toast.LENGTH_SHORT).show();
+					if (!isFinishing() && !isDestroyed()) showFeedback("Dados de navegação removidos", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 				}
 			},
 			new GeckoResult.Consumer<Throwable>() {
 				@Override public void accept(Throwable error) {
 					logDiagnostic("Falha ao limpar dados: " + error.getClass().getSimpleName());
-					if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Não foi possível limpar os dados", Toast.LENGTH_LONG).show();
+					if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível limpar os dados", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 				}
 			});
 	}
@@ -7302,13 +7300,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		if (response == null || response.body == null || response.uri == null || !response.isSecure
 			|| response.statusCode < 200 || response.statusCode >= 300) {
 			closeResponseBody(response);
-			Toast.makeText(this, "Download bloqueado: resposta inválida ou conexão não segura", Toast.LENGTH_LONG).show();
+			showFeedback("Download bloqueado: resposta inválida ou conexão não segura", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return;
 		}
 		Uri uri = Uri.parse(response.uri);
 		if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
 			closeResponseBody(response);
-			Toast.makeText(this, "Download bloqueado: somente HTTPS é permitido", Toast.LENGTH_LONG).show();
+			showFeedback("Download bloqueado: somente HTTPS é permitido", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return;
 		}
 		String disposition = responseHeader(response, "Content-Disposition");
@@ -7443,7 +7441,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     updateDownloadNotification(notificationId, status, true, false);
 					runOnUiThread(new Runnable() {
 						@Override public void run() {
-							if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Download salvo na pasta Downloads", Toast.LENGTH_LONG).show();
+							if (!isFinishing() && !isDestroyed()) showFeedback("Download salvo na pasta Downloads", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 						}
 					});
 				} catch (final Exception error) {
@@ -7455,7 +7453,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					logDiagnostic("Falha ao salvar download Gecko: " + error.getClass().getSimpleName());
 					runOnUiThread(new Runnable() {
 						@Override public void run() {
-							if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Não foi possível salvar o download", Toast.LENGTH_LONG).show();
+							if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível salvar o download", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 						}
 					});
 				}
@@ -7748,7 +7746,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                             Uri requested = Uri.parse(uri);
                             if (!"https".equalsIgnoreCase(requested.getScheme()) || requested.getHost() == null || requested.getUserInfo() != null) return;
                             if (browserTabs.size() >= 12) {
-                                Toast.makeText(MainActivity.this, "Você pode abrir até 12 abas", Toast.LENGTH_SHORT).show();
+                                showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                                 return;
                             }
                             createBrowserTab(uri);
@@ -7789,7 +7787,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     if (geckoEngine != null && geckoEngine.getCurrentUri() != null && geckoEngine.getCurrentUri().startsWith("https://")) geckoEngine.reload();
                     finishPageProgress();
 
-                    Toast.makeText(MainActivity.this, "A página encontrou um problema. Tente recarregar.", Toast.LENGTH_LONG).show();
+                    showFeedback("A página encontrou um problema. Tente recarregar.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                 }
                 @Override public void onScrollChanged(int scrollY) {
                     geckoScrollY = Math.max(0, scrollY);
@@ -7847,7 +7845,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	
 	@Deprecated
 	public void showMessage(String _s) {
-		Toast.makeText(getApplicationContext(), _s, Toast.LENGTH_SHORT).show();
+		showFeedback(_s, com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 	}
 	
 	@Deprecated

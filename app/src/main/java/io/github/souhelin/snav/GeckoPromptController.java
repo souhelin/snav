@@ -111,7 +111,7 @@ final class GeckoPromptController implements PromptDelegate {
     private MaterialAlertDialogBuilder builder(String message) {
         String uri = currentUri.get();
         String host = uri == null ? null : Uri.parse(uri).getHost();
-        return new MaterialAlertDialogBuilder(activity)
+        return SnavSnackbar.dialogBuilder(activity)
             .setTitle(host == null ? "Mensagem do site" : "Site: " + host)
             .setMessage(message);
     }

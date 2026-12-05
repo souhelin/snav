@@ -6,9 +6,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.ViewGroup;
-import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.mozilla.geckoview.AllowOrDeny;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
@@ -129,7 +127,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
 
     private void notifyUser(String message) {
         Activity a = owner();
-        if (a != null) Toast.makeText(a, message, Toast.LENGTH_LONG).show();
+        if (a != null) SnavSnackbar.show(a, message, com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
     }
 
     MainActivity.BrowserPanel show() {
@@ -226,7 +224,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private void showCompatibility() {
         Activity a = owner();
         if (a == null) return;
-        new MaterialAlertDialogBuilder(a).setTitle("Compatibilidade")
+        SnavSnackbar.dialogBuilder(a).setTitle("Compatibilidade")
             .setMessage("O GeckoView aceita extensões assinadas pela Mozilla. Algumas funções de extensões, incluindo a integração completa de abas e menus de contexto, ainda não estão disponíveis no Snav. A instalação não garante que a extensão funcione.")
             .setPositiveButton("Entendi", null).show();
     }
@@ -237,7 +235,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         final URI uri;
         try { uri = ExtensionDownloadPolicy.parse(address); }
         catch (Exception invalid) { notifyUser("Link de extensão inválido"); return; }
-        new MaterialAlertDialogBuilder(a).setTitle("Baixar extensão?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Baixar extensão?")
             .setMessage("A página solicitou um XPI de " + uri.getHost()
                 + ". O servidor e possíveis destinos HTTPS de redirecionamento receberão solicitações. Você verá as permissões antes de instalar.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(address)).show();
@@ -256,7 +254,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     void installFile(final Uri uri) {
         if (owner() == null || installing || uri == null || !"content".equals(uri.getScheme())) return;
         final Activity a = owner();
-        new MaterialAlertDialogBuilder(a).setTitle("Verificar arquivo de extensão?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Verificar arquivo de extensão?")
             .setMessage("O arquivo será verificado pelo GeckoView. Você verá as permissões antes da instalação.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Continuar", (dialog, which) -> {
                 if (owner() == null || installing) return;
@@ -400,8 +398,8 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         final String[] options = hasOptions
             ? new String[]{"Configurações da extensão", meta.enabled ? "Desativar" : "Ativar", "Verificar atualização", "Revogar permissões opcionais", "Desinstalar"}
             : new String[]{meta.enabled ? "Desativar" : "Ativar", "Verificar atualização", "Revogar permissões opcionais", "Desinstalar"};
-        AlertDialog detailsDialog = new MaterialAlertDialogBuilder(a).setTitle(name(extension)).setMessage(info.toString())
-            .setPositiveButton("Ações", (dialog, which) -> new MaterialAlertDialogBuilder(a).setTitle(name(extension))
+        AlertDialog detailsDialog = SnavSnackbar.dialogBuilder(a).setTitle(name(extension)).setMessage(info.toString())
+            .setPositiveButton("Ações", (dialog, which) -> SnavSnackbar.dialogBuilder(a).setTitle(name(extension))
                 .setItems(options, (d, selected) -> {
                     if (hasOptions && selected == 0) { openOptionsPage(extension); return; }
                     int action = selected - (hasOptions ? 1 : 0);
@@ -545,10 +543,10 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
             }
         }
         if (actions.isEmpty()) {
-            new MaterialAlertDialogBuilder(a).setTitle("Ações das extensões").setMessage("Nenhuma ação disponível nesta página")
+            SnavSnackbar.dialogBuilder(a).setTitle("Ações das extensões").setMessage("Nenhuma ação disponível nesta página")
                 .setPositiveButton("Fechar", null).show(); return;
         }
-        new MaterialAlertDialogBuilder(a).setTitle("Ações das extensões")
+        SnavSnackbar.dialogBuilder(a).setTitle("Ações das extensões")
             .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).click())
             .setNegativeButton("Fechar", null).show();
     }
@@ -625,7 +623,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     static com.google.android.material.bottomsheet.BottomSheetDialog createExtensionWindow(
             Activity a, android.view.View content, String title) {
         com.google.android.material.bottomsheet.BottomSheetDialog sheet =
-            new com.google.android.material.bottomsheet.BottomSheetDialog(a);
+            SnavSnackbar.track(new com.google.android.material.bottomsheet.BottomSheetDialog(a));
         android.widget.LinearLayout root = new android.widget.LinearLayout(a);
         root.setOrientation(android.widget.LinearLayout.VERTICAL);
         com.google.android.material.appbar.MaterialToolbar toolbar =
@@ -666,7 +664,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private void update(WebExtension extension) {
         Activity a = owner();
         if (a == null) return;
-        new MaterialAlertDialogBuilder(a).setTitle("Verificar atualização?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Verificar atualização?")
             .setMessage("O GeckoView baixará e instalará uma atualização disponível. Novas permissões serão solicitadas.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Verificar", (d, w) -> {
                 notifyUser("Verificando atualização…");
@@ -681,7 +679,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private void uninstall(WebExtension extension) {
         Activity a = owner();
         if (a == null) return;
-        new MaterialAlertDialogBuilder(a).setTitle("Desinstalar " + name(extension) + "?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Desinstalar " + name(extension) + "?")
             .setMessage("Os dados da extensão serão removidos.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Desinstalar", (d, w) ->
                 controller.uninstall(extension).accept(ignored -> {
@@ -702,7 +700,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 && meta.grantedOptionalDataCollectionPermissions.length == 0) {
             notifyUser("Nenhuma permissão opcional concedida"); return;
         }
-        new MaterialAlertDialogBuilder(a).setTitle("Revogar permissões opcionais?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Revogar permissões opcionais?")
             .setMessage("Permissões obrigatórias não podem ser revogadas separadamente. A extensão pode deixar de funcionar.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Revogar", (d, w) ->
                 controller.removeOptionalPermissions(extension.id, meta.grantedOptionalPermissions,
@@ -768,7 +766,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
             if (dialog[0] != null) dialog[0].dismiss();
         };
         pendingDenials.add(deny);
-        dialog[0] = new MaterialAlertDialogBuilder(a).setTitle(title).setMessage(text)
+        dialog[0] = SnavSnackbar.dialogBuilder(a).setTitle(title).setMessage(text)
             .setNegativeButton("Recusar", (d, w) -> deny.run())
             .setPositiveButton("Permitir", (d, w) -> {
                 if (!finished[0]) { finished[0] = true; decision.resolve(true); }
