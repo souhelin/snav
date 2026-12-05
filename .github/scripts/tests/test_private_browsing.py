@@ -52,6 +52,7 @@ class PrivateBrowsingPolicyTest(unittest.TestCase):
         self.assertIn('privateDownloadResponses.contains(response)', source)
         self.assertIn('if (status.privateMode) return;', source)
         self.assertIn('clearPrivateFiles()', source)
+        self.assertIn('Build.VERSION.SDK_INT >= 30 && geckoView != null) geckoView.setImportantForContentCapture', source)
         picker = (SOURCES / 'GeckoFilePicker.java').read_text()
         self.assertIn('privateMode && generation != privateGeneration', picker)
         self.assertIn('site_uploads/private-', picker)

@@ -144,8 +144,15 @@ A tag serve para conferir a API, não como alegação de binário idêntico ao M
   entre abas do mesmo grupo, fechamento/reabertura sem dados anteriores e
   preservação do estado normal. CacheStorage pode ser negado pelo próprio modo
   privado; nesse caso é verificada a ausência de exposição do cache normal.
+  A sondagem usa uma extensão built-in de teste com native messaging por sessão,
+  empacotada somente no debug com `-PsnavEmulatorTest` e removida no `finally`.
   Não há exceção TLS nem ponte JavaScript na produção. O teste requer rede e
   falha se o fixture HTTPS não carregar.
+
+Estado da validação: build e testes unitários passaram no CI de `c564b63`.
+A instrumentação dessa revisão ainda falhou (API Android 29, harness DOM e
+lifecycle/thread dos testes); as correções estão em nova rodada. Isolamento
+real e ausência de regressões **ainda não estão comprovados ponta a ponta**.
 - Suíte preexistente: navegação, permissões, upload, leitores, extensões,
   bibliotecas, pesquisa, configurações e temas. O job legado inclui também os
   testes de UI privada para exercitar o serviço antes do Android 14.

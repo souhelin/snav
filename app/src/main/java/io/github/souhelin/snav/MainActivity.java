@@ -3386,7 +3386,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         if (text_icon != null) text_icon.setText(isPrivateTab() ? "Anônimo" : getString(R.string.app_name));
         if (Build.VERSION.SDK_INT >= 26 && geckoView != null) geckoView.setImportantForAutofill(isPrivateTab()
             ? View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS : View.IMPORTANT_FOR_AUTOFILL_AUTO);
-        if (Build.VERSION.SDK_INT >= 29 && geckoView != null) geckoView.setImportantForContentCapture(isPrivateTab()
+        if (Build.VERSION.SDK_INT >= 30 && geckoView != null) geckoView.setImportantForContentCapture(isPrivateTab()
             ? View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS : View.IMPORTANT_FOR_CONTENT_CAPTURE_AUTO);
         if (anyPrivate) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         else {

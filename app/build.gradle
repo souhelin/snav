@@ -52,6 +52,10 @@ android {
 
     sourceSets {
         main.res.srcDir(generatedLauncherRes)
+        // Gecko DOM storage fixture is available only in emulator-test APKs.
+        if (project.hasProperty('snavEmulatorTest')) {
+            debug.assets.srcDir('src/androidTest/gecko-fixtures')
+        }
     }
 
     signingConfigs {

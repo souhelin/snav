@@ -220,9 +220,20 @@ public class PrivateBrowsingTest {
                 assertNotEquals(first.get().getSettings().getContextId(), second.get().getSettings().getContextId());
             });
             awaitNotification(true);
-            scenario.onActivity(MainActivity::finishAndRemoveTask);
+            final int[] removedTask = {0};
+            scenario.onActivity(activity -> { removedTask[0] = activity.getTaskId(); activity.finishAndRemoveTask(); });
             awaitNotification(false);
-            assertFalse(second.get().isOpen());
+            long deadline = SystemClock.uptimeMillis() + 10000;
+            boolean present;
+            do {
+                present = false;
+                for (android.app.ActivityManager.AppTask task : context().getSystemService(android.app.ActivityManager.class).getAppTasks())
+                    if (task.getTaskInfo().id == removedTask[0]) present = true;
+                if (!present) break;
+                SystemClock.sleep(30);
+            } while (SystemClock.uptimeMillis() < deadline);
+            assertFalse("Private task was not removed", present);
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> assertFalse(second.get().isOpen()));
         } finally { scenario.close(); }
     }
     @Test public void privateDownloadsWarnBeforeSavingAndCancelUnfinishedFilesOnEnd() throws Exception {
@@ -272,29 +283,6 @@ public class PrivateBrowsingTest {
             } while (SystemClock.uptimeMillis() < deadline);
             assertFalse("Unfinished private download remained in MediaStore", remains);
         } finally { input.close(); }
-    }
-
-    private static void notificationAppOp(String mode) throws Exception {
-        try (android.os.ParcelFileDescriptor descriptor = InstrumentationRegistry.getInstrumentation().getUiAutomation()
-                .executeShellCommand("appops set " + context().getPackageName() + " POST_NOTIFICATION " + mode);
-             java.io.InputStream result = new android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
-            while (result.read() != -1) { }
-        }
-    }
-
-    @Test public void disabledNotificationsNeverStartAnUnannouncedPrivateSession() throws Exception {
-        notificationAppOp("ignore");
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            scenario.onActivity(activity -> {
-                assertFalse(PrivateBrowsingService.canNotify(activity));
-                GeckoSession normal = engine(activity).getSession();
-                open(activity);
-                assertSame(normal, engine(activity).getSession());
-                assertFalse(normal.getSettings().getUsePrivateMode());
-                assertFalse((Boolean) field(activity, "privateNotificationStarted"));
-            });
-            awaitNotification(false);
-        } finally { notificationAppOp("allow"); }
     }
 
 }

@@ -12,8 +12,12 @@ tail -100 "$RUNNER_TEMP/android-tests.log"
 if [ "$result" -ne 0 ]; then
   # Keep focus/power evidence in the job log even if artifact uploads fail.
   echo "Emulator focus and power state:"
-  adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mShowingLockscreen|mDreamingLockscreen' || true
-  adb shell dumpsys power | grep -E 'mWakefulness=|mInteractive=|mStayOn=' || true
+  focus=$(adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mShowingLockscreen|mDreamingLockscreen' || true)
+  power=$(adb shell dumpsys power | grep -E 'mWakefulness=|mInteractive=|mStayOn=' || true)
+  echo "$focus"
+  echo "$power"
+  evidence=$(printf '%s\n%s' "$focus" "$power" | sed 's/%/%25/g' | tr '\n' '|')
+  echo "::error::Emulator window/power state: $evidence"
   for report in app/build/outputs/androidTest-results/connected/*/*.xml app/build/outputs/androidTest-results/connected/*.xml; do
     if [ -f "$report" ]; then
       echo "Test report: $report"
