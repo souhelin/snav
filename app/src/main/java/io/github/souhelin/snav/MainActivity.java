@@ -6524,8 +6524,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				pendingMediaPermissionOrigin = null;
 				pendingVideoSources = null;
 				pendingAudioSources = null;
-				if (permissionsGranted && geckoEngine != null && isSameOrigin(mediaOrigin, geckoEngine.getCurrentUri())) {
-					showGeckoMediaPermissionPrompt(mediaOrigin, video, audio, media);
+				if (permissionsGranted && sameOrigin && isSameOrigin(mediaOrigin, geckoEngine.getCurrentUri())) {
+                    geckoEngine.getSession().getPermissionDelegate().onMediaPermissionRequest(
+                        geckoEngine.getSession(), mediaOrigin, video, audio, media);
 				} else {
 					media.reject();
 				}
@@ -6841,10 +6842,17 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             Runnable allow, Runnable deny) {
         if (!activityResumed || isFinishing() || isDestroyed()) { deny.run(); return; }
         final boolean[] decided = {false};
+        final long documentEpoch = permissionDocumentEpoch;
+        final GeckoSession requestingSession = geckoEngine == null ? null : geckoEngine.getSession();
         androidx.appcompat.app.AlertDialog dialog = SnavSnackbar.dialogBuilder(this)
             .setTitle(title).setMessage(message)
             .setPositiveButton(positive, (window, which) -> {
-                if (!decided[0]) { decided[0] = true; allow.run(); }
+                if (!decided[0]) {
+                    decided[0] = true;
+                    if (documentEpoch == permissionDocumentEpoch && geckoEngine != null
+                        && requestingSession == geckoEngine.getSession()) allow.run();
+                    else deny.run();
+                }
             }).setNegativeButton(negative, (window, which) -> {
                 if (!decided[0]) { decided[0] = true; deny.run(); }
             }).create();
@@ -6929,15 +6937,19 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             if (androidConsentDialog != null) { callback.reject(); return; }
             final boolean[] decided = {false};
             String resources = permissionsLabel(permissions);
+            final long documentEpoch = permissionDocumentEpoch;
             androidx.appcompat.app.AlertDialog consent = SnavSnackbar.dialogBuilder(this)
                 .setTitle("Permitir " + resources + "?")
                 .setMessage("O site " + Uri.parse(origin).getHost() + " solicita " + resources
                     + ". A autorização do Android será solicitada somente se você permitir.")
-                .setNegativeButton("Recusar", (dialog, which) -> { decided[0] = true; callback.reject(); })
+                .setNegativeButton("Recusar", (dialog, which) -> {
+                    if (!decided[0]) { decided[0] = true; callback.reject(); }
+                })
                 .setPositiveButton("Permitir", (dialog, which) -> {
+                    if (decided[0]) return;
                     decided[0] = true;
                     androidConsentDialog = null;
-                    if (geckoEngine == null || session != geckoEngine.getSession()
+                    if (documentEpoch != permissionDocumentEpoch || geckoEngine == null || session != geckoEngine.getSession()
                         || !isSameOrigin(origin, geckoEngine.getCurrentUri())) { callback.reject(); return; }
                     requestSiteAndroidPermissions(session, permissions, new GeckoSession.PermissionDelegate.Callback() {
                         @Override public void grant() {

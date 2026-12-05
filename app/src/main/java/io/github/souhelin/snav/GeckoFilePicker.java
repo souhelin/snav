@@ -136,6 +136,7 @@ final class GeckoFilePicker {
                 .putExtra(MediaStore.EXTRA_OUTPUT, captureUri)
                 .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             camera.setClipData(ClipData.newRawUri("Captura", captureUri));
+            if (video) camera.putExtra(MediaStore.EXTRA_SIZE_LIMIT, MAX_BYTES);
             if (prompt.capture == FilePrompt.Capture.USER) camera.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
             activity.startActivityForResult(camera, resultCode);
         } catch (IOException | RuntimeException error) { complete(null); }
@@ -165,7 +166,8 @@ final class GeckoFilePicker {
             for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
         } else if (data != null && data.getData() != null) uris.add(data.getData());
         if (uris.isEmpty() || (prompt.type == FilePrompt.Type.SINGLE && uris.size() != 1)) { complete(null); return true; }
-        for (Uri uri : uris) if (uri == null || !"content".equals(uri.getScheme())) { complete(null); return true; }
+        for (Uri uri : uris) if (uri == null || !"content".equals(uri.getScheme())
+            || (activity.getPackageName() + ".fileprovider").equals(uri.getAuthority())) { complete(null); return true; }
         // Modern/cloud/photo providers often have no filesystem _data path. Gecko160 needs a real file.
         worker.execute(() -> {
             ArrayList<File> staged = new ArrayList<>();
@@ -200,6 +202,9 @@ final class GeckoFilePicker {
             main.post(() -> {
                 if (files == null || closed || !current.getAsBoolean()) {
                     for (File file : staged) { file.delete(); file.getParentFile().delete(); }
+                    if (!closed && current.getAsBoolean()) SnavSnackbar.show(activity,
+                        "Não foi possível preparar o upload. Limite: 100 arquivos e 256 MiB por seleção.",
+                        com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                     complete(null);
                 } else complete(files);
             });

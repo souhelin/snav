@@ -79,10 +79,7 @@ public class FileUploadTest {
     @Test public void galleryContentWithoutDataColumnIsCopiedAndDeliveredToGecko() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             Context app = INSTRUMENTATION.getTargetContext();
-            File directory = new File(app.getCacheDir(), "shared_images"); directory.mkdirs();
-            File input = new File(directory, "original-name.png");
-            try (FileOutputStream out = new FileOutputStream(input)) { out.write(new byte[] {1, 2, 3, 4}); }
-            Uri uri = FileProvider.getUriForFile(app, app.getPackageName() + ".fileprovider", input);
+            Uri uri = Uri.parse("content://io.github.souhelin.snav.test.uploadfixture/selected");
             AtomicReference<Intent> launched = new AtomicReference<>();
             Instrumentation.ActivityMonitor monitor = new Instrumentation.ActivityMonitor() {
                 @Override public Instrumentation.ActivityResult onStartActivity(Intent intent) {
@@ -114,7 +111,6 @@ public class FileUploadTest {
                 assertEquals("file", prompt.files[0].getScheme());
                 File staged = new File(prompt.files[0].getPath());
                 assertEquals("original-name.png", staged.getName());
-                assertNotEquals(input.getCanonicalPath(), staged.getCanonicalPath());
                 assertEquals(4, staged.length());
                 staged.delete(); staged.getParentFile().delete();
             } finally {
@@ -123,7 +119,6 @@ public class FileUploadTest {
                     if (original[0] != null) bind(activity, original[0]);
                     if (prompts[0] != null) prompts[0].close();
                 });
-                input.delete();
             }
         }
     }
