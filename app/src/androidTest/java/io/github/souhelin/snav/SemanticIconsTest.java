@@ -88,7 +88,11 @@ public class SemanticIconsTest {
                 int[] resources = {R.drawable.ms_settings, R.drawable.ms_palette, R.drawable.ms_shield,
                     R.drawable.ms_folder, R.drawable.ms_description, R.drawable.ms_bolt,
                     R.drawable.ms_upload_file, R.drawable.ms_web, R.drawable.ms_info,
-                    R.drawable.ms_download, R.drawable.ms_extension, R.drawable.ms_content_copy};
+                    R.drawable.ms_download, R.drawable.ms_extension, R.drawable.ms_content_copy,
+                    R.drawable.ms_privacy_tip, R.drawable.ms_cookie, R.drawable.ms_lock,
+                    R.drawable.ms_file_open, R.drawable.ms_file_export, R.drawable.ms_chevron_right,
+                    R.drawable.ms_error, R.drawable.ms_open_in_new, R.drawable.ms_arrow_forward,
+                    R.drawable.ms_visibility_off, R.drawable.ms_close, R.drawable.ms_delete};
                 List<Bitmap> rendered = new ArrayList<>();
                 for (int resource : resources) {
                     Bitmap bitmap = render(activity.getDrawable(resource));
@@ -106,7 +110,7 @@ public class SemanticIconsTest {
                 invoke(activity, "showScreen", new Class<?>[]{int.class}, 3);
                 View root = activity.findViewById(R.id.linear33);
                 assertRowIcon(activity, root, "Aparência", R.drawable.ms_palette);
-                assertRowIcon(activity, root, "Privacidade", R.drawable.ms_visibility_off);
+                assertRowIcon(activity, root, "Privacidade", R.drawable.ms_privacy_tip);
                 assertRowIcon(activity, root, "Segurança", R.drawable.ms_shield);
                 assertRowIcon(activity, root, "Notificações", R.drawable.ms_notifications);
                 assertRowIcon(activity, root, "Downloads", R.drawable.ms_download);
@@ -131,6 +135,76 @@ public class SemanticIconsTest {
         }
     }
 
+    private static View clickRow(View root, String title) {
+        View row = findText(root, title);
+        assertNotNull(title, row);
+        while (!row.isClickable() && row.getParent() instanceof View) row = (View) row.getParent();
+        assertTrue(title, row.isClickable());
+        row.performClick();
+        return row;
+    }
+
+    @Test public void privacySecurityAndAttributionsKeepSemanticIconsAndOriginalSlots() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                invoke(activity, "showScreen", new Class<?>[]{int.class}, 3);
+                View tools = activity.findViewById(R.id.linear33);
+                View host = activity.findViewById(R.id.snav_snackbar_host);
+                ViewGroup privacyRow = (ViewGroup) clickRow(tools, "Privacidade");
+                assertTrue(render(((ImageView) privacyRow.getChildAt(2)).getDrawable())
+                    .sameAs(render(activity.getDrawable(R.drawable.ms_chevron_right))));
+                assertRowIcon(activity, host, "Cookies", R.drawable.ms_cookie);
+                activity.onBackPressed();
+                clickRow(tools, "Segurança");
+                assertRowIcon(activity, host, "Conexões HTTPS", R.drawable.ms_lock);
+                activity.onBackPressed();
+                clickRow(tools, "Sobre o Snav");
+                for (String title : new String[]{"Snav Browser", "GeckoView", "Material Components e Material Symbols"}) {
+                    View label = findText(host, title);
+                    assertNotNull(title, label);
+                    ViewGroup row = (ViewGroup) label.getParent().getParent();
+                    assertFalse(title, row.isClickable());
+                    assertEquals(2, row.getChildCount());
+                    ImageView slot = (ImageView) row.getChildAt(0);
+                    assertNull(title, slot.getDrawable());
+                    assertEquals(View.VISIBLE, slot.getVisibility());
+                    float density = activity.getResources().getDisplayMetrics().density;
+                    android.widget.LinearLayout.LayoutParams params =
+                        (android.widget.LinearLayout.LayoutParams) slot.getLayoutParams();
+                    assertEquals(Math.round(24 * density), params.width);
+                    assertEquals(Math.round(24 * density), params.height);
+                    assertEquals(Math.round(16 * density), params.getMarginEnd());
+                    assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, slot.getImportantForAccessibility());
+                }
+            });
+        }
+    }
+
+    @Test public void searchAndHomeProtectionUseTheirOwnSymbolsWithoutMovingViews() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                MaterialButton protection = activity.findViewById(R.id.button_home_privacy);
+                assertTrue(render(protection.getIcon()).sameAs(render(activity.getDrawable(R.drawable.ms_privacy_tip))));
+                ViewGroup pill = activity.findViewById(R.id.search_input_pill);
+                assertEquals(4, pill.getChildCount());
+                ImageView slot = (ImageView) pill.getChildAt(0);
+                assertNull(slot.getDrawable());
+                assertEquals(View.VISIBLE, slot.getVisibility());
+                float density = activity.getResources().getDisplayMetrics().density;
+                assertEquals(Math.round(18 * density), slot.getLayoutParams().width);
+                assertEquals(Math.round(18 * density), slot.getLayoutParams().height);
+                ImageView submit = activity.findViewById(R.id.image_search_action);
+                assertTrue(submit.isClickable());
+                assertTrue(submit.isFocusable());
+                assertTrue(submit.hasOnClickListeners());
+                assertEquals("Pesquisar", submit.getContentDescription().toString());
+                assertTrue(render(submit.getDrawable()).sameAs(render(activity.getDrawable(R.drawable.ms_search))));
+                assertEquals(Math.round(44 * density), submit.getLayoutParams().width);
+                assertEquals(Math.round(48 * density), submit.getLayoutParams().height);
+            });
+        }
+    }
+
     @Test public void downloadAndExtensionOptionsDoNotReuseGenericSettingsSymbols() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
@@ -138,7 +212,7 @@ public class SemanticIconsTest {
                 ViewGroup host = activity.findViewById(R.id.snav_snackbar_host);
                 View info = host.getChildAt(host.getChildCount() - 1);
                 assertRowIcon(activity, info, "Local dos arquivos", R.drawable.ms_folder);
-                assertRowIcon(activity, info, "Abrir arquivo", R.drawable.ms_open_in_browser);
+                assertRowIcon(activity, info, "Abrir arquivo", R.drawable.ms_open_in_new);
                 assertRowIcon(activity, info, "Excluir do dispositivo", R.drawable.ms_delete);
                 assertRowIcon(activity, info, "Sobre esta lista", R.drawable.ms_info);
                 ExtensionManager manager = (ExtensionManager) field(activity, "extensionManager");

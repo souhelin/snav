@@ -391,7 +391,7 @@ final class GeckoPromptController implements PromptDelegate {
             menu.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
             if (row.choice.items != null) {
                 ImageView arrow = new ImageView(activity);
-                arrow.setImageResource(R.drawable.ms_arrow_forward);
+                arrow.setImageResource(R.drawable.ms_chevron_right);
                 arrow.setImageTintList(android.content.res.ColorStateList.valueOf(color));
                 arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 menu.addView(arrow, new LinearLayout.LayoutParams(dp(20), dp(20)));

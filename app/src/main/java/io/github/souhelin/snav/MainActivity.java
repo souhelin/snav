@@ -2742,7 +2742,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                         refreshHomeShortcuts();
                     }
                 });
-                addMenuSheetRow(root, R.drawable.ms_history, "Remover dos recentes", true, new Runnable() {
+                addMenuSheetRow(root, R.drawable.ms_delete, "Remover dos recentes", true, new Runnable() {
                     @Override public void run() {
                         sheet.dismiss(); browserLibraryStore.removeHistory(entry.url); refreshHomeShortcuts();
                         showFeedback("Página removida dos recentes", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
@@ -4344,10 +4344,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             "Mecanismo padrão: " + SearchEngine.fromId(Dados.getString(SearchEngine.PREFERENCE, "google")).label, this::chooseSearchEngine);
         searchEngineSummary = searchPreference.findViewWithTag("preference_summary");
         tools.addView(searchPreference, new LinearLayout.LayoutParams(-1, -2));
-        addSettingsCategory(tools, "Privacidade", "Rastreamento, cookies e dados de navegação", R.drawable.ms_visibility_off, privacy);
-        addPreferenceRow(privacy, R.drawable.ms_web, "Cookies", "Cookies próprios são permitidos; o Gecko isola cookies de outros sites para reduzir rastreamento.", null);
+        addSettingsCategory(tools, "Privacidade", "Rastreamento, cookies e dados de navegação", R.drawable.ms_privacy_tip, privacy);
+        addPreferenceRow(privacy, R.drawable.ms_cookie, "Cookies", "Cookies próprios são permitidos; o Gecko isola cookies de outros sites para reduzir rastreamento.", null);
         LinearLayout security = addSettingsCategory(tools, "Segurança", "Proteções e permissões de sites", R.drawable.ms_shield, null);
-        addPreferenceRow(security, R.drawable.ms_shield, "Conexões HTTPS", "Conexões HTTP e certificados inválidos não podem ser ignorados.", null);
+        addPreferenceRow(security, R.drawable.ms_lock, "Conexões HTTPS", "Conexões HTTP e certificados inválidos não podem ser ignorados.", null);
         LinearLayout permissions = (LinearLayout) privacy.findViewWithTag("snav_permissions");
         privacy.removeView(permissions);
         security.addView(permissions);
@@ -4372,6 +4372,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         addPreferenceRow(about, R.drawable.ms_info, "Snav Browser", "Versão " + version, null);
         addPreferenceRow(about, R.drawable.ms_web, "GeckoView", "Motor de navegação da Mozilla · licenças dos componentes em seus respectivos projetos.", null);
         addPreferenceRow(about, R.drawable.ms_palette, "Material Components e Material Symbols", "Componentes e ícones do Google · Apache License 2.0.", null);
+        // These attribution labels need no repeated glyphs. Retain the original
+        // ImageViews and their measured slots so text alignment/spacing does not move.
+        for (int i = 0; i < about.getChildCount(); i++) {
+            View leading = ((ViewGroup) about.getChildAt(i)).getChildAt(0);
+            if (leading instanceof ImageView) ((ImageView) leading).setImageDrawable(null);
+        }
         defaultBrowser.setOnClickListener(v -> requestDefaultBrowser());
         updateDefaultBrowserStatus();
         normalizeSettingsControls(appearance);
@@ -4526,7 +4532,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private View createNavigationPreferenceRow(int icon, String title, String summary, Runnable action) {
         LinearLayout row = (LinearLayout) createPreferenceRow(icon, title, summary, action);
             ImageView trailing = new ImageView(this);
-            trailing.setImageResource(R.drawable.ms_arrow_forward);
+            trailing.setImageResource(R.drawable.ms_chevron_right);
             trailing.setImageTintList(ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant)));
             trailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             LinearLayout.LayoutParams trailingParams = new LinearLayout.LayoutParams(dp(24), dp(24));
@@ -5051,7 +5057,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     });
             }
             addMenuCardDivider(overflowMenuList, dividerColor);
-            addTabsOverflowRow(overflowMenuList, R.drawable.ms_delete, "Fechar todas as abas",
+            addTabsOverflowRow(overflowMenuList, R.drawable.ms_close, "Fechar todas as abas",
                 errorColor, errorColor, rippleColor, () -> {
                     overflowOverlay.setVisibility(View.GONE);
                     hideKeyboard.run();
@@ -5611,7 +5617,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 importBtn.setStrokeWidth(Math.max(1, dp(1)));
                 importBtn.setStrokeColor(ColorStateList.valueOf(outlineVariantColor));
                 importBtn.setTextColor(primaryColor);
-                importBtn.setIconResource(R.drawable.ms_download);
+                importBtn.setIconResource(R.drawable.ms_file_open);
                 importBtn.setIconTint(ColorStateList.valueOf(primaryColor));
                 importBtn.setIconPadding(dp(8));
                 importBtn.setOnClickListener(v -> importBookmarks());
@@ -5794,7 +5800,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             }
 
             if (rowCount > 0) addMenuCardDivider(menuList, dividerColor);
-            addTabsOverflowRow(menuList, R.drawable.ms_download, "Importar favoritos",
+            addTabsOverflowRow(menuList, R.drawable.ms_file_open, "Importar favoritos",
                 onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
                     menuOverlay.setVisibility(View.GONE);
                     importBookmarks();
@@ -5803,7 +5809,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
             if (!browserLibraryStore.getBookmarks().isEmpty()) {
                 if (rowCount > 0) addMenuCardDivider(menuList, dividerColor);
-                addTabsOverflowRow(menuList, R.drawable.ms_open_in_browser, "Exportar favoritos",
+                addTabsOverflowRow(menuList, R.drawable.ms_file_export, "Exportar favoritos",
                     onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
                         menuOverlay.setVisibility(View.GONE);
                         exportBookmarks();
@@ -6023,7 +6029,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     ? domainForAddressBar(item.url) : item.title.trim();
 
                 LinearLayout row = buildLibraryEntryRow(
-                    item, displayTitle, R.drawable.ms_language, R.drawable.ms_close,
+                    item, displayTitle, R.drawable.ms_language, R.drawable.ms_delete,
                     "Remover do histórico: " + displayTitle,
                     surfaceColor, onSurfaceColor, onSurfaceVariantColor, outlineVariantColor, rippleColor,
                     () -> {
@@ -6323,7 +6329,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
             });
         addMenuCardDivider(actionsCard, dividerColor);
-        addMenuCardRow(actionsCard, R.drawable.ms_tab, "Abrir em nova aba", null,
+        addMenuCardRow(actionsCard, R.drawable.ms_tab_duplicate, "Abrir em nova aba", null,
             null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
             primaryContainerColor, onPrimaryContainerColor, dividerColor, () -> {
                 dialog.dismiss();
@@ -6550,7 +6556,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         addPreferenceRow(content, R.drawable.ms_folder, "Local dos arquivos",
             "Pasta Downloads do dispositivo. O Snav usa esse local fixo.", null);
         addPreferenceHeading(content, "Ações disponíveis");
-        addPreferenceRow(content, R.drawable.ms_open_in_browser, "Abrir arquivo",
+        addPreferenceRow(content, R.drawable.ms_open_in_new, "Abrir arquivo",
             "Toque em um download para abri-lo com um aplicativo compatível.", null);
         addPreferenceRow(content, R.drawable.ms_delete, "Excluir do dispositivo",
             "Mantenha um arquivo pressionado. O Snav sempre pede confirmação antes de excluir o arquivo.", null);
@@ -6565,7 +6571,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void addDownloadReadError(LinearLayout list) {
-        list.addView(createEmptyState(R.drawable.ms_info, "Não foi possível ler os downloads",
+        list.addView(createEmptyState(R.drawable.ms_error, "Não foi possível ler os downloads",
             "O Android pode limitar o acesso aos arquivos. Volte e tente novamente."),
             new LinearLayout.LayoutParams(-1, -2));
     }
@@ -7815,7 +7821,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         android.app.PendingIntent pending = android.app.PendingIntent.getActivity(this, id, open,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
         androidx.core.app.NotificationCompat.Builder builder = new androidx.core.app.NotificationCompat.Builder(this, DOWNLOAD_CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ms_download)
             .setContentTitle(failed ? "Falha no download" : finished ? "Download concluído" : "Baixando")
             .setContentText(status.name).setOnlyAlertOnce(true).setOngoing(!finished && !failed)
             .setAutoCancel(finished || failed).setContentIntent(pending);

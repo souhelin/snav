@@ -318,7 +318,7 @@
                         android:textSize="13sp"
                         app:backgroundTint="?attr/colorSurface"
                         app:cornerRadius="24dp"
-                        app:icon="@drawable/ms_tune"
+                        app:icon="@drawable/ms_privacy_tip"
                         app:iconGravity="textStart"
                         app:iconPadding="8dp"
                         app:iconSize="18dp"
@@ -697,7 +697,7 @@
                     <ImageView
                         android:layout_width="18dp"
                         android:layout_height="18dp"
-                        android:src="@drawable/ic_snav_search"
+                        android:src="@null"
                         android:tint="?attr/colorOnSurfaceVariant"
                         android:importantForAccessibility="no" />
 
@@ -738,7 +738,7 @@
                         android:background="?android:attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
                         android:focusable="true"
-                        android:src="@drawable/ms_arrow_forward"
+                        android:src="@drawable/ms_search"
                         android:contentDescription="Pesquisar"
                         android:tint="?attr/colorPrimary" />
                 </LinearLayout>
