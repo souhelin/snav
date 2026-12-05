@@ -34,7 +34,7 @@ public class TranslationOfferTest {
         BooleanSupplier valid;
         static TranslationsController.RuntimeTranslation.TranslationSupport support() {
             return new TranslationsController.RuntimeTranslation.TranslationSupport(
-                Arrays.asList(new TranslationsController.Language("en", "English"), new TranslationsController.Language("pt", "Português")),
+                Arrays.asList(new TranslationsController.Language("en", "English"), new TranslationsController.Language("fr", "Français"), new TranslationsController.Language("pt", "Português")),
                 Arrays.asList(new TranslationsController.Language("en", "English"), new TranslationsController.Language("pt", "Português")));
         }
         @Override public void languages(Consumer<TranslationsController.RuntimeTranslation.TranslationSupport> success, Runnable failure) {
@@ -89,10 +89,12 @@ public class TranslationOfferTest {
                 assertTrue(((CoordinatorLayout.LayoutParams) harness.host.getChildAt(0).getLayoutParams()).getBehavior() instanceof SwipeDismissBehavior);
                 assertEquals(0, backend.translations);
                 assertEquals(1, backend.loads);
+                // A revised language detection must replace the old button's captured source.
+                harness.controller.stateChanged(harness.session, URL, state("fr"));
                 harness.host.findViewWithTag("translation_offer_translate").performClick();
                 assertEquals(1, backend.translations);
                 assertSame(harness.session, backend.translated);
-                assertEquals("en", backend.from); assertEquals("pt", backend.to);
+                assertEquals("fr", backend.from); assertEquals("pt", backend.to);
                 assertTrue(backend.valid.getAsBoolean());
                 assertEquals(View.GONE, harness.host.getVisibility());
                 harness.controller.navigationStarted(harness.session, "https://example.test/next");

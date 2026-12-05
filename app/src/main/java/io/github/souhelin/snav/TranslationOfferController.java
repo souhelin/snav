@@ -157,7 +157,7 @@ final class TranslationOfferController {
         String from = supported(support.fromLanguages, source), to = supported(support.toLanguages, user);
         if (from == null || to == null || language(from).equals(language(to))) { hide(); return; }
         if (displayed == page && host.getVisibility() == View.VISIBLE
-                && to.equals(host.getTag())) return;
+                && (from + ">" + to).equals(host.getTag())) return;
         render(page, from, to);
     }
 
@@ -249,7 +249,7 @@ final class TranslationOfferController {
         });
         params.setBehavior(swipe);
         host.addView(card, params);
-        host.setTag(to);
+        host.setTag(from + ">" + to);
         displayed = page;
         host.setVisibility(View.VISIBLE);
         androidx.core.view.ViewCompat.setAccessibilityLiveRegion(card, View.ACCESSIBILITY_LIVE_REGION_POLITE);
