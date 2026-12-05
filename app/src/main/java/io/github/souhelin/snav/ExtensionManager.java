@@ -182,9 +182,12 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 attachExtension(extension);
                 String description = extension.metaData.description;
                 String status = extension.metaData.enabled ? "Ativada" : "Desativada";
-                a.addPreferenceRow(installed, R.drawable.ms_extension, name(extension),
+                final android.widget.ImageView[] icon = new android.widget.ImageView[1];
+                android.view.View row = a.createPreferenceRow(R.drawable.ms_extension, name(extension),
                     description == null || description.trim().isEmpty() ? status : status + " · " + description,
-                    () -> details(extension));
+                    () -> details(extension), icon);
+                installed.addView(row, new android.widget.LinearLayout.LayoutParams(-1, -2));
+                loadInstalledIcon(a, panel, extension, icon[0]);
             }
             if (extensions.isEmpty()) {
                 installed.addView(a.createEmptyState(R.drawable.ms_extension, "Nenhuma extensão instalada",
@@ -197,6 +200,27 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 "Toque para tentar novamente", () -> show());
         });
         return panel;
+    }
+
+    private void loadInstalledIcon(MainActivity a, MainActivity.BrowserPanel panel,
+                                   WebExtension extension, android.widget.ImageView target) {
+        if (target == null) return;
+        ViewGroup.LayoutParams params = target.getLayoutParams();
+        params.width = dp(a, 40);
+        params.height = dp(a, 40);
+        target.setLayoutParams(params);
+        target.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        if (extension.metaData.icon == null) return;
+        try {
+            extension.metaData.icon.getBitmap(dp(a, 40)).accept(bitmap -> {
+                if (bitmap == null || closed || a.isFinishing() || a.isDestroyed() || !panel.isShowing()) return;
+                // Extension artwork keeps its original colors; only the fallback uses the theme tint.
+                target.setImageTintList(null);
+                target.setImageBitmap(bitmap);
+            }, error -> { /* Keep the existing fallback if the icon cannot be decoded. */ });
+        } catch (RuntimeException invalidIcon) {
+            // An invalid icon must not prevent the user from managing the extension.
+        }
     }
 
     private void showCompatibility() {
@@ -388,7 +412,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 }).setNegativeButton("Cancelar", null).show())
             .setNegativeButton("Voltar", (dialog, which) -> list()).create();
         detailsDialog.show();
-        meta.icon.getBitmap(dp(a, 40)).accept(bitmap -> {
+        if (meta.icon != null) meta.icon.getBitmap(dp(a, 40)).accept(bitmap -> {
             if (bitmap != null && detailsDialog.isShowing() && owner() != null)
                 detailsDialog.setIcon(new android.graphics.drawable.BitmapDrawable(a.getResources(), bitmap));
         }, error -> android.util.Log.w("SnavExtensions", "Ícone da extensão indisponível", error));
@@ -568,7 +592,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         final GeckoView view = new GeckoView(a);
         view.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW);
         final com.google.android.material.bottomsheet.BottomSheetDialog sheet =
-            new com.google.android.material.bottomsheet.BottomSheetDialog(a);
+            createExtensionWindow(a, view, name(extension));
         popup.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override public void onCloseRequest(GeckoSession session) { sheet.dismiss(); }
             @Override public void onCrash(GeckoSession session) { sheet.dismiss(); notifyUser("A janela da extensão falhou"); }
@@ -588,8 +612,6 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         });
         popup.open(runtime);
         view.setSession(popup);
-        view.setLayoutParams(new ViewGroup.LayoutParams(-1, dp(a, 520)));
-        sheet.setContentView(view);
         sheet.setOnDismissListener(ignored -> {
             view.releaseSession(); popup.close();
             if (popupDialog == sheet) { popupDialog = null; popupId = null; }
@@ -597,6 +619,41 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         popupDialog = sheet; popupId = extension.id;
         sheet.show(); popup.setActive(true);
         return GeckoResult.fromValue(popup);
+    }
+
+    /** Keep page scrolling separate from dismiss gestures and size it to the real viewport. */
+    static com.google.android.material.bottomsheet.BottomSheetDialog createExtensionWindow(
+            Activity a, android.view.View content, String title) {
+        com.google.android.material.bottomsheet.BottomSheetDialog sheet =
+            new com.google.android.material.bottomsheet.BottomSheetDialog(a);
+        android.widget.LinearLayout root = new android.widget.LinearLayout(a);
+        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        com.google.android.material.appbar.MaterialToolbar toolbar =
+            new com.google.android.material.appbar.MaterialToolbar(a);
+        toolbar.setTitle(title);
+        toolbar.setNavigationIcon(R.drawable.ms_close);
+        toolbar.setNavigationIconTint(com.google.android.material.color.MaterialColors.getColor(a,
+            com.google.android.material.R.attr.colorOnSurface, a.getColor(R.color.snav_on_surface)));
+        toolbar.setNavigationContentDescription("Fechar janela da extensão");
+        toolbar.setNavigationOnClickListener(v -> sheet.dismiss());
+        root.addView(toolbar, new android.widget.LinearLayout.LayoutParams(-1, dp(a, 56)));
+        root.addView(content, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+        sheet.setContentView(root, new ViewGroup.LayoutParams(-1, -1));
+        sheet.setCanceledOnTouchOutside(false);
+        sheet.getBehavior().setDraggable(false);
+        sheet.getBehavior().setSkipCollapsed(true);
+        if (sheet.getWindow() != null) sheet.getWindow().setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        sheet.setOnShowListener(dialog -> {
+            android.view.View surface = sheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (surface != null) {
+                ViewGroup.LayoutParams params = surface.getLayoutParams();
+                params.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                surface.setLayoutParams(params);
+            }
+            sheet.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
+        });
+        return sheet;
     }
 
     private void toggle(WebExtension extension) {

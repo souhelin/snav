@@ -230,9 +230,11 @@ public class BrowserChromeRegressionTest {
                 for (String label : new String[]{"Voltar", "Avançar", "Compartilhar",
                     "Salvar nos favoritos", "Informações do site", "Modo de leitura", "Site de computador",
                     "Extensões", "Mais", "Histórico", "Favoritos", "Downloads", "Abas",
-                    "Configurar atalhos", "Configurações"}) {
+                    "Configurações"}) {
                     assertNotNull("Esperado no menu de navegação: " + label, findVisibleText(browserRoot, label));
                 }
+                assertNull("Atalhos devem ser configurados somente na tela inicial",
+                    findVisibleText(browserRoot, "Configurar atalhos"));
                 assertTrue("Ação de recarregar/parar deve estar visível",
                     findVisibleText(browserRoot, "Atualizar") != null || findVisibleText(browserRoot, "Parar") != null);
                 assertTrue("Badge do modo de leitura deve estar visível",

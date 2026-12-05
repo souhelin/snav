@@ -47,3 +47,26 @@ Tentativa de `gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug`: blo
 - Validar visualmente modo claro/escuro, cores dinâmicas, fonte ampliada, TalkBack, rotação e larguras pequenas/tablet. Sem emulador disponível, não há evidência visual destas telas em execução.
 - Validar downloads existentes/vazios, recusa de permissão, arquivos inacessíveis, exclusão cancelada/confirmada, catálogo, XPI assinado e atualização de extensão. As garantias de compatibilidade GeckoView não foram testadas em runtime neste ambiente.
 - A consulta e a criação das linhas de downloads continuam síncronas, como antes; pastas grandes podem causar lentidão. Paginação/processamento em segundo plano não foi incluído nesta alteração de interface.
+
+## Ajuste após uso no dispositivo: blocos, ícones e rolagem
+
+- Configurações agora agrupa os controles existentes em blocos MD3: **Preferências**, **Navegação**, **Complementos** e **Diagnóstico**. Reutiliza os cartões, cores e ícones existentes, sem uma nova biblioteca de símbolos.
+- **Configurar atalhos** fica somente no menu da tela inicial e nos próprios atalhos. A entrada foi removida do menu durante a navegação e da tela global de configurações para não reaparecer por um caminho indireto.
+- A lista de extensões solicita o ícone da extensão pelo GeckoView, preservando suas cores e proporções. O símbolo genérico permanece apenas durante o carregamento ou quando o ícone está ausente/inválido. Callbacks não atualizam uma tela fechada ou Activity destruída.
+- Foi identificado no código que a janela das extensões tinha uma altura fixa de 520 dp e o gesto padrão de arrastar para fechar. Essa combinação é uma causa plausível do corte/fechamento relatado, mas não houve reprodução do relato no aparelho do usuário.
+- A janela agora usa a altura disponível, com barra de título e botão **Fechar**, conteúdo flexível e ajuste ao teclado. Abre expandida e não pode ser arrastada ou fechada por toque fora dela; **Fechar** e **Voltar** continuam funcionando. Não há ScrollView nativo envolvendo o GeckoView: a rolagem da página continua a cargo do próprio mecanismo.
+
+### Segurança e cobertura desta correção
+
+Não foram acrescentadas permissões, dependências, armazenamento, logs de conteúdo ou endpoints de rede. As regras de origem das páginas de extensão, consentimento, assinatura de XPI, navegação HTTPS e fechamento da GeckoSession foram mantidas. A mudança de dimensão/gestos não habilita APIs novas para extensões. A revisão do diff não identificou novas credenciais ou exposição intencional de dados; não é uma auditoria completa.
+
+Testes adicionados/ajustados:
+
+- `SettingsDestinationsTest`: existência dos blocos, preservação dos destinos e ausência de atalhos nas configurações globais.
+- `BrowserChromeRegressionTest`: atalhos presentes no menu inicial e ausentes no menu de navegação.
+- `ExtensionGeckoIntegrationTest`: ícone real de uma extensão assinada instalada, sem tintura do símbolo genérico.
+- `ExtensionWindowTest`: conteúdo longo, gestos de rolagem, dimensionamento após rotação, acesso ao final do conteúdo e fechamento explícito. Este teste usa conteúdo nativo para isolar o contêiner; não substitui o teste manual de uma página de configurações real de extensão no GeckoView.
+
+Verificação local desta correção: os 9 testes Python dos scripts de CI passaram; o parser aceitou os 2 arquivos Java de produção alterados e os 17 arquivos de testes instrumentados; `git diff --check` sem erros. A tentativa de testes/build Android ainda foi bloqueada por `gradle: command not found`. Esses resultados não devem ser confundidos com os checks aprovados da revisão anterior (`2ac18b5`).
+
+Pendências: executar os testes Android desta revisão, confirmar a rolagem com as extensões usadas pelo usuário, testar teclado, modo claro/escuro, TalkBack e tela pequena. Ícones defeituosos usam fallback; a listagem de downloads continua sujeita às limitações já documentadas.

@@ -63,12 +63,19 @@ public class SettingsDestinationsTest {
                 invoke(activity, "showScreen", new Class<?>[]{int.class}, 3);
                 ViewGroup tools = activity.findViewById(R.id.linear33);
                 for (String title : new String[]{"Configurações", "Aparência", "Privacidade e conteúdo",
-                        "Atalhos", "Downloads", "Extensões", "Navegador padrão", "Copiar diagnóstico"}) {
+                        "Preferências", "Navegação", "Downloads", "Extensões", "Complementos", "Diagnóstico", "Copiar diagnóstico"}) {
                     assertNotNull(title, findText(tools, title));
                 }
                 for (String absent : new String[]{"Senhas", "Preenchimento automático", "Resumo de páginas",
-                        "Controles de inteligência artificial", "Tradução", "Idioma"}) {
+                        "Controles de inteligência artificial", "Tradução", "Idioma", "Atalhos", "Configurar atalhos"}) {
                     assertNull(absent, findText(tools, absent));
+                }
+                for (String tag : new String[]{"settings_preferences", "settings_navigation",
+                        "settings_extensions", "settings_diagnostics"}) {
+                    View group = tools.findViewWithTag(tag);
+                    assertNotNull(tag, group);
+                    assertTrue("Bloco deve usar MaterialCardView", group.getParent() instanceof
+                        com.google.android.material.card.MaterialCardView);
                 }
                 ViewGroup host = activity.findViewById(R.id.snav_snackbar_host);
                 int children = tools.getChildCount();

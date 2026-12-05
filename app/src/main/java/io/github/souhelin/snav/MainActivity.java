@@ -1281,32 +1281,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		}
 	}
 
-	private void addDiagnosticMenuAction() {
-		if (linear33 == null) return;
-		TextView action = new TextView(this);
-		action.setText("Copiar diagnóstico");
-		action.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-		action.setTextSize(14);
-		action.setGravity(Gravity.CENTER_VERTICAL);
-		int horizontal = (int) (16 * getResources().getDisplayMetrics().density + 0.5f);
-		int vertical = (int) (14 * getResources().getDisplayMetrics().density + 0.5f);
-		action.setPadding(horizontal, vertical, horizontal, vertical);
-		android.util.TypedValue rippleBackground = new android.util.TypedValue();
-		if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, rippleBackground, true)) {
-			action.setBackgroundResource(rippleBackground.resourceId);
-		}
-		action.setClickable(true);
-		action.setFocusable(true);
-		action.setContentDescription("Copiar relatório de diagnóstico do Snav");
-		action.setOnClickListener(new View.OnClickListener() {
-			@Override
-			public void onClick(View view) {
-				copyDiagnosticReport();
-			}
-		});
-		linear33.addView(action, new LinearLayout.LayoutParams(
-			LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-	}
+    private void addDiagnosticMenuAction() {
+        if (linear33 == null) return;
+        LinearLayout diagnostics = addSettingsGroup(linear33, "Diagnóstico", "settings_diagnostics");
+        View action = createPreferenceRow(R.drawable.ms_content_copy, "Copiar diagnóstico",
+            "Copiar o relatório do Snav", this::copyDiagnosticReport);
+        action.setContentDescription("Copiar relatório de diagnóstico do Snav");
+        diagnostics.addView(action, new LinearLayout.LayoutParams(-1, -2));
+    }
 
 	private void showPendingCrashReport() {
 		final java.io.File marker = new java.io.File(getFilesDir(), PENDING_CRASH_FILE);
@@ -3793,13 +3775,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             });
 
         LinearLayout settingsCard = addMenuGroupCard(root, cardSurfaceColor, 0);
-        addMenuCardRow(settingsCard, R.drawable.ms_add_box, "Configurar atalhos", null,
-            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
-            primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
-                sheet.dismiss();
-                showShortcutMenu(null, false);
-            });
-        addMenuCardDivider(settingsCard, dividerColor);
+        if (!browserVisible) {
+            addMenuCardRow(settingsCard, R.drawable.ms_add_box, "Configurar atalhos", null,
+                null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                    sheet.dismiss();
+                    showShortcutMenu(null, false);
+                });
+            addMenuCardDivider(settingsCard, dividerColor);
+        }
         addMenuCardRow(settingsCard, R.drawable.ms_build, "Configurações", null,
             null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
             primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
@@ -4084,17 +4068,47 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void setupToolDestinations() {
         LinearLayout tools = findViewById(R.id.linear33);
+        LinearLayout preferences = addSettingsGroup(tools, "Preferências", "settings_preferences");
         addToolDestination(tools, findViewById(R.id.tools_appearance), "Aparência",
-            "Escurecer páginas e cores dinâmicas", R.drawable.ms_tune);
+            "Escurecer páginas e cores dinâmicas", R.drawable.ms_tune, preferences);
+        addMenuCardDivider(preferences, themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline));
         addToolDestination(tools, findViewById(R.id.tools_privacy), "Privacidade e conteúdo",
-            "Proteção, permissões e dados de navegação", R.drawable.ic_site_info_round);
-        int generalIndex = tools.indexOfChild(findViewById(R.id.button_default_browser)) - 1;
-        tools.addView(createPreferenceRow(R.drawable.ms_add_box, "Atalhos",
-            "Organizar os atalhos da tela inicial", () -> showShortcutMenu(null, false)), generalIndex++);
-        tools.addView(createPreferenceRow(R.drawable.ms_download, "Downloads",
-            "Ver arquivos e informações de armazenamento", this::showDownloadsBottomSheet), generalIndex);
-        findViewById(R.id.button_default_browser).setOnClickListener(v -> requestDefaultBrowser());
+            "Proteção, permissões e dados de navegação", R.drawable.ic_site_info_round, preferences);
+        LinearLayout navigation = addSettingsGroup(tools, "Navegação", "settings_navigation");
+        addPreferenceRow(navigation, R.drawable.ms_download, "Downloads",
+            "Ver arquivos e informações de armazenamento", this::showDownloadsBottomSheet);
+        addMenuCardDivider(navigation, themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline));
+        View defaultBrowser = findViewById(R.id.button_default_browser);
+        hideSettingHeading(tools, defaultBrowser);
+        tools.removeView(defaultBrowser);
+        navigation.addView(defaultBrowser);
+        View status = findViewById(R.id.default_browser_status);
+        tools.removeView(status);
+        navigation.addView(status);
+        LinearLayout extensions = addSettingsGroup(tools, "Complementos", "settings_extensions");
+        View extensionsButton = findViewById(R.id.button_extensions);
+        hideSettingHeading(tools, extensionsButton);
+        tools.removeView(extensionsButton);
+        extensions.addView(extensionsButton);
+        defaultBrowser.setOnClickListener(v -> requestDefaultBrowser());
         updateDefaultBrowserStatus();
+    }
+
+    private LinearLayout addSettingsGroup(LinearLayout parent, String title, String tag) {
+        addPreferenceHeading(parent, title);
+        int surface = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
+        int variant = themeColor(com.google.android.material.R.attr.colorSurfaceVariant, R.color.snav_outline);
+        LinearLayout group = addMenuGroupCard(parent,
+            androidx.core.graphics.ColorUtils.blendARGB(surface, variant, 0.35f), 0);
+        group.setTag(tag);
+        return group;
+    }
+
+    private void hideSettingHeading(LinearLayout parent, View contents) {
+        int index = parent.indexOfChild(contents);
+        if (index > 0 && parent.getChildAt(index - 1) instanceof TextView) {
+            parent.getChildAt(index - 1).setVisibility(View.GONE);
+        }
     }
 
     private boolean isDefaultBrowser() {
@@ -4139,19 +4153,22 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void addToolDestination(LinearLayout parent, LinearLayout contents, String title,
-                                    String summary, int icon) {
+                                    String summary, int icon, LinearLayout group) {
         int index = parent.indexOfChild(contents);
         if (index < 0) return;
-        View oldHeading = index > 0 ? parent.getChildAt(index - 1) : null;
-        if (oldHeading instanceof TextView) oldHeading.setVisibility(View.GONE);
+        hideSettingHeading(parent, contents);
         contents.setVisibility(View.GONE);
         View row = createPreferenceRow(icon, title, summary,
             () -> openToolDestinationPanel(parent, contents, title));
-        parent.addView(row, index);
+        group.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
     /** Flat MD3 list item. A null action is informational, never a fake setting. */
     View createPreferenceRow(int icon, String title, String summary, Runnable action) {
+        return createPreferenceRow(icon, title, summary, action, null);
+    }
+
+    View createPreferenceRow(int icon, String title, String summary, Runnable action, ImageView[] leadingOut) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -4166,6 +4183,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(24), dp(24));
             iconParams.setMarginEnd(dp(16));
             row.addView(leading, iconParams);
+            if (leadingOut != null && leadingOut.length > 0) leadingOut[0] = leading;
         }
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);

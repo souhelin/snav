@@ -166,6 +166,52 @@ public class ExtensionGeckoIntegrationTest {
         }
     }
 
+    @Test public void installedExtensionUsesItsOwnUntintedIcon() throws Exception {
+        decide(true);
+        WebExtension installed = await(() -> controller.install(Uri.fromFile(signed).toString(),
+            WebExtensionController.INSTALLATION_METHOD_FROM_FILE));
+        assertNotNull(installed.metaData.icon);
+        AtomicReference<MainActivity.BrowserPanel> panel = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            try {
+                java.lang.reflect.Field field = MainActivity.class.getDeclaredField("extensionManager");
+                field.setAccessible(true);
+                panel.set(((ExtensionManager) field.get(activity)).show());
+                assertNotNull(panel.get());
+            } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+        });
+        java.util.concurrent.atomic.AtomicBoolean loaded = new java.util.concurrent.atomic.AtomicBoolean();
+        long deadline = android.os.SystemClock.uptimeMillis() + 20000;
+        do {
+            INSTRUMENTATION.runOnMainSync(() -> {
+                android.view.View label = findText(panel.get().frame, installed.metaData.name);
+                if (label == null) return;
+                android.view.ViewGroup row = (android.view.ViewGroup) label.getParent().getParent();
+                android.view.View leading = row.getChildAt(0);
+                if (!(leading instanceof android.widget.ImageView)) return;
+                android.widget.ImageView image = (android.widget.ImageView) leading;
+                loaded.set(image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable
+                    && image.getImageTintList() == null);
+            });
+            if (loaded.get()) break;
+            android.os.SystemClock.sleep(100);
+        } while (android.os.SystemClock.uptimeMillis() < deadline);
+        assertTrue("O ícone da extensão deve carregar sem a tintura do símbolo genérico", loaded.get());
+    }
+
+    private static android.view.View findText(android.view.View root, String text) {
+        if (root instanceof android.widget.TextView
+            && text.contentEquals(((android.widget.TextView) root).getText())) return root;
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                android.view.View result = findText(group.getChildAt(i), text);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
     private static void assertInstallError(Exception error, int expectedCode) {
         assertTrue("O Gecko deve informar o motivo da falha", error.getCause() instanceof WebExtension.InstallException);
         assertEquals(expectedCode, ((WebExtension.InstallException) error.getCause()).code);
