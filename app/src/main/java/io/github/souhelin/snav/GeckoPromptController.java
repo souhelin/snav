@@ -452,8 +452,10 @@ final class GeckoPromptController implements PromptDelegate {
         filePicker.start(prompt, source, () -> pending == request, files -> {
             if (files == null) finish(request, prompt::dismiss);
             else finish(request, () -> prompt.confirm(activity, files));
-        });
+        }, session != null && session.getSettings().getUsePrivateMode());
     }
+
+    void clearPrivateFiles() { filePicker.clearPrivateFiles(); }
 
     boolean hasExternalFileRequest() { return filePicker.isBusy(); }
 

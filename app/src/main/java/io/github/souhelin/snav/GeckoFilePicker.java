@@ -39,11 +39,47 @@ final class GeckoFilePicker {
     private FilePrompt prompt;
     private File captureFile;
     private Uri captureUri;
+    private boolean privateRequest;
+    private volatile long privateGeneration;
+    private File privateRoot;
+
+    private File newPrivateRoot() {
+        return new File(activity.getCacheDir(), "site_uploads/private-" + java.util.UUID.randomUUID());
+    }
+
+    private File requestRoot() {
+        return privateRequest ? privateRoot : new File(activity.getCacheDir(), "site_uploads");
+    }
+
+    static void deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) deleteTree(child);
+        file.delete();
+    }
+
+    /** Called only at a cold Activity start, before accepting any private upload. */
+    static void purgePrivateFiles(File cache) {
+        File[] roots = new File(cache, "site_uploads").listFiles();
+        if (roots != null) for (File root : roots) if (root.getName().startsWith("private-")) deleteTree(root);
+    }
+
+    void clearPrivateFiles() {
+        privateGeneration++;
+        if (privateRequest && busy) {
+            if (captureUri != null) activity.revokeUriPermission(captureUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            complete(null);
+        }
+        File previous = privateRoot;
+        privateRoot = newPrivateRoot();
+        if (!worker.isShutdown()) worker.execute(() -> deleteTree(previous));
+    }
 
     GeckoFilePicker(Activity activity, int resultCode, int permissionCode) {
         this.activity = activity;
         this.resultCode = resultCode;
         this.permissionCode = permissionCode;
+        this.privateRoot = newPrivateRoot();
         worker.execute(() -> purgeOldFiles(new File(activity.getCacheDir(), "site_uploads")));
     }
 
@@ -108,7 +144,12 @@ final class GeckoFilePicker {
     }
 
     void start(FilePrompt prompt, Source source, BooleanSupplier current, Consumer<Uri[]> completion) {
+        start(prompt, source, current, completion, false);
+    }
+
+    void start(FilePrompt prompt, Source source, BooleanSupplier current, Consumer<Uri[]> completion, boolean privateMode) {
         if (busy || closed) { completion.accept(null); return; }
+        this.privateRequest = privateMode;
         this.prompt = prompt;
         this.current = current;
         this.completion = completion;
@@ -143,7 +184,7 @@ final class GeckoFilePicker {
     private void launchCamera() {
         if (closed || !current.getAsBoolean()) { complete(null); return; }
         try {
-            File root = new File(activity.getCacheDir(), "site_uploads");
+            File root = requestRoot();
             if (!root.isDirectory() && !root.mkdirs()) throw new IOException();
             boolean video = "video/*".equals(mediaType(prompt));
             captureFile = File.createTempFile("capture-", video ? ".mp4" : ".jpg", root);
@@ -192,16 +233,20 @@ final class GeckoFilePicker {
         for (Uri uri : uris) if (uri == null || !"content".equals(uri.getScheme())
             || (activity.getPackageName() + ".fileprovider").equals(uri.getAuthority())) { complete(null); return true; }
         // Modern/cloud/photo providers often have no filesystem _data path. Gecko160 needs a real file.
+        final File stagingRoot = requestRoot();
+        final long generation = privateGeneration;
+        final boolean privateMode = privateRequest;
+        final BooleanSupplier valid = current;
         worker.execute(() -> {
             ArrayList<File> staged = new ArrayList<>();
             Uri[] ready = null;
             try {
-                File root = new File(activity.getCacheDir(), "site_uploads");
+                File root = stagingRoot;
                 if (!root.isDirectory() && !root.mkdirs()) throw new IOException();
                 purgeOldFiles(root);
                 long total = 0;
                 for (Uri uri : uris) {
-                    if (closed) throw new IOException();
+                    if (closed || (privateMode && generation != privateGeneration)) throw new IOException();
                     String name = uploadName(activity, uri);
                     File directory = new File(root, java.util.UUID.randomUUID().toString());
                     if (!directory.mkdir()) throw new IOException();
@@ -213,7 +258,7 @@ final class GeckoFilePicker {
                         byte[] buffer = new byte[65536]; int length;
                         while ((length = in.read(buffer)) != -1) {
                             total += length;
-                            if (closed || total > MAX_BYTES || root.getUsableSpace() < 32L * 1024 * 1024) throw new IOException();
+                            if (closed || (privateMode && generation != privateGeneration) || total > MAX_BYTES || root.getUsableSpace() < 32L * 1024 * 1024) throw new IOException();
                             out.write(buffer, 0, length);
                         }
                     }
@@ -223,13 +268,13 @@ final class GeckoFilePicker {
             } catch (IOException | RuntimeException error) { /* Cancel without logging private file/provider names. */ }
             final Uri[] files = ready;
             main.post(() -> {
-                if (files == null || closed || !current.getAsBoolean()) {
+                if (files == null || closed || !valid.getAsBoolean() || (privateMode && generation != privateGeneration)) {
                     for (File file : staged) { file.delete(); file.getParentFile().delete(); }
                     if (!closed && current.getAsBoolean()) SnavSnackbar.show(activity,
                         "Não foi possível preparar o upload. Limite: 100 arquivos e 256 MiB por seleção.",
                         com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
-                    complete(null);
-                } else complete(files);
+                    if (valid == current) complete(null);
+                } else if (valid == current) complete(files);
             });
         });
         return true;
@@ -271,6 +316,7 @@ final class GeckoFilePicker {
     }
 
     void close() {
+        clearPrivateFiles();
         closed = true;
         complete(null);
         worker.shutdown();

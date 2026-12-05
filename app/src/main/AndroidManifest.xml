@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- User-visible private-session lifecycle, never a second Gecko process/runtime. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
@@ -58,5 +61,11 @@
         <activity android:name=".WebNotificationBridge$WebNotificationActivity" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <receiver android:name=".WebNotificationBridge$WebNotificationDismissReceiver" android:exported="false" />
+        <service android:name=".PrivateBrowsingService" android:exported="false"
+            android:foregroundServiceType="specialUse" android:stopWithTask="false">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started private browser session: persistent close-all notification and cleanup on task removal; no browsing data in the notification." />
+        </service>
+        <receiver android:name=".PrivateBrowsingService$CloseReceiver" android:exported="false" />
     </application>
 </manifest>

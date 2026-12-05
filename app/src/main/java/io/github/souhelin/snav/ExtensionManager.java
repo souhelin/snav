@@ -80,6 +80,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
 
     void setActiveSession(GeckoSession target) {
         if (closed || target == null) return;
+        if (target.getSettings().getUsePrivateMode() && popupDialog != null) popupDialog.dismiss();
         browserSession = target;
         attachToSession(target);
         onPageChanged();
@@ -489,6 +490,8 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     }
 
     private WebExtension.Action activeActionFor(String id) {
+        // Private-site data must not be passed through a normal extension popup.
+        if (browserSession != null && browserSession.getSettings().getUsePrivateMode()) return null;
         WebExtension.Action browser = resolved(browserActions.get(id), browserOverrides.get(id));
         if (browser != null && Boolean.TRUE.equals(browser.enabled)) return browser;
         WebExtension.Action page = resolved(pageActions.get(id), pageOverrides.get(id));
@@ -539,6 +542,10 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
 
     void showActions() {
         Activity a = owner(); if (a == null) return;
+        if (browserSession != null && browserSession.getSettings().getUsePrivateMode()) {
+            notifyUser("Ações de extensões estão disponíveis somente em abas normais");
+            return;
+        }
         List<WebExtension.Action> actions = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         for (Map.Entry<String, WebExtension> entry : registered.entrySet()) {
@@ -593,6 +600,10 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     }
 
     private GeckoResult<GeckoSession> openPopup(WebExtension extension) {
+        if (browserSession != null && browserSession.getSettings().getUsePrivateMode()) {
+            notifyUser("Abra as ações da extensão em uma aba normal");
+            return null;
+        }
         Activity a = owner();
         if (a == null) return null;
         if (popupDialog != null) popupDialog.dismiss();

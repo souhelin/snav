@@ -84,6 +84,7 @@ public final class GeckoEngineController {
     }
 
     private static GeckoRuntime runtime;
+    private String privateContextId;
 
     private final GeckoView view;
     private final Map<GeckoSession, TabSessionState> sessions = new IdentityHashMap<>();
@@ -164,7 +165,10 @@ public final class GeckoEngineController {
     private GeckoSession createConfiguredSession() { return createConfiguredSession(false); }
 
     private GeckoSession createConfiguredSession(boolean privateMode) {
-        GeckoSession tabSession = new GeckoSession(new GeckoSessionSettings.Builder().usePrivateMode(privateMode).build());
+        if (privateMode && privateContextId == null) privateContextId = "snav-private-" + java.util.UUID.randomUUID();
+        GeckoSessionSettings.Builder settings = new GeckoSessionSettings.Builder().usePrivateMode(privateMode);
+        if (privateMode) settings.contextId(privateContextId).suspendMediaWhenInactive(true);
+        GeckoSession tabSession = new GeckoSession(settings.build());
         TabSessionState tabState = new TabSessionState();
         sessions.put(tabSession, tabState);
         tabSession.getSettings().setUseTrackingProtection(trackingProtectionEnabled);
@@ -662,6 +666,20 @@ public final class GeckoEngineController {
         if (tabSession.isOpen()) {
             tabSession.close();
         }
+        clearUnusedPrivateContext();
+    }
+
+    /** Native cleanup is scoped to this private epoch, never to ordinary browsing data.
+     * The Gecko API dispatches cleanup without a completion result. A new epoch gets
+     * a different context even if native teardown of the previous epoch is pending. */
+    private void clearUnusedPrivateContext() {
+        for (GeckoSession candidate : sessions.keySet()) {
+            if (candidate.getSettings().getUsePrivateMode()) return;
+        }
+        if (privateContextId != null) {
+            runtime.getStorageController().clearDataForSessionContext(privateContextId);
+            privateContextId = null;
+        }
     }
 
     public GeckoSession replaceActiveWithFreshSession() {
@@ -886,10 +904,11 @@ public final class GeckoEngineController {
         ensureOpen();
         GeckoResult<java.util.List<GeckoSession.PermissionDelegate.ContentPermission>> result = new GeckoResult<>(mainHandler);
         final boolean privateMode = session.getSettings().getUsePrivateMode();
+        final String contextId = session.getSettings().getContextId();
         if (!storageHandler.post(() -> {
             if (closed) { mainHandler.post(() -> result.completeExceptionally(new IllegalStateException("Gecko engine is closed"))); return; }
             try {
-                runtime.getStorageController().getPermissions(uri, privateMode).accept(
+                runtime.getStorageController().getPermissions(uri, contextId, privateMode).accept(
                     permissions -> mainHandler.post(() -> result.complete(permissions)),
                     error -> mainHandler.post(() -> result.completeExceptionally(error)));
             } catch (Throwable error) { mainHandler.post(() -> result.completeExceptionally(error)); }
@@ -904,6 +923,8 @@ public final class GeckoEngineController {
 
     public GeckoResult<Void> clearSiteData(String host) {
         ensureOpen();
+        if (session.getSettings().getUsePrivateMode()) return GeckoResult.fromException(
+            new IllegalStateException("Close the private session instead of clearing a normal origin"));
         if (host == null || host.trim().isEmpty()) throw new IllegalArgumentException("Host is required");
         if (storageOperationInProgress) return GeckoResult.fromException(new IllegalStateException("A storage operation is already running"));
         return clearAndReattach(host,
@@ -1038,6 +1059,7 @@ public final class GeckoEngineController {
             }
         }
         sessions.clear();
+        clearUnusedPrivateContext();
         storageThread.quitSafely();
     }
 

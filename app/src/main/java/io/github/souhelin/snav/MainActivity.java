@@ -60,7 +60,7 @@ import java.util.TimerTask;
 import java.util.regex.*;
 import org.json.*;
 
-public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
+public class MainActivity extends androidx.appcompat.app.AppCompatActivity implements PrivateBrowsingService.Owner {
 	
 	private Timer _timer = new Timer();
 	
@@ -111,6 +111,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private GeckoResult<Integer> pendingNotificationPermission;
     private String pendingNotificationOrigin;
     private boolean pendingDownloadNotificationPermission;
+    private boolean pendingGeckoDownloadPrivate;
 	private GeckoSession.PermissionDelegate.MediaCallback pendingMediaPermissionCallback;
 	private GeckoSession.PermissionDelegate.MediaSource[] pendingVideoSources;
 	private GeckoSession.PermissionDelegate.MediaSource[] pendingAudioSources;
@@ -124,8 +125,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private static final class DownloadStatus {
         final String name;
         final long total;
+        final boolean privateMode;
         volatile long bytes;
-        DownloadStatus(String name, long total) { this.name = name; this.total = total; }
+        DownloadStatus(String name, long total, boolean privateMode) {
+            this.name = name; this.total = total; this.privateMode = privateMode;
+        }
     }
 	
 	private LinearLayout linear1;
@@ -136,7 +140,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private TextView searchEngineSummary;
     private androidx.appcompat.app.AlertDialog webContextMenu;
     private final java.util.Set<File> privateImageExports = new java.util.HashSet<>();
+    private final ArrayList<java.lang.ref.WeakReference<android.app.Dialog>> privateDialogs = new ArrayList<>();
     private boolean contextImageBusy;
+    private static final int REQUEST_PRIVATE_NOTIFICATIONS = 4114;
+    private boolean privateNotificationStarted, pendingPrivateRequest, closingPrivateBrowsing;
+    private String pendingPrivateUrl;
+    private long privateBrowsingEpoch;
+    private final java.util.Set<WebResponse> privateDownloadResponses = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private final java.util.Set<WebResponse> confirmedPrivateDownloads = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private TranslationOfferController translationOffers;
     private volatile long translationDocumentEpoch;
 	private TextView text_icon;
@@ -249,6 +260,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		addDiagnosticMenuAction();
         setupSettingsSearch();
         ContextImageStore.clearPrivate(getCacheDir());
+        GeckoFilePicker.purgePrivateFiles(getCacheDir());
+        PrivateBrowsingService.stop(this);
         geckoView.setSaveEnabled(false);
         edittext1.setSaveEnabled(false);
         edittext1.setImeOptions(edittext1.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
@@ -323,6 +336,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void openExternalWebPage(String url) {
         if (!isSecureOrigin(url) || geckoEngine == null) return;
         // Reuse an empty tab; otherwise preserve existing tabs when possible.
+        if (isPrivateTab()) {
+            if (browserTabs.size() < 12) createBrowserTab(url, false);
+            else showFeedback("Limite de abas atingido. Feche uma aba para abrir o link externo em navegação normal.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+            return;
+        }
         BrowserTab active = browserTabs.isEmpty() ? null : browserTabs.get(activeBrowserTab);
         if (active != null && (active.url == null || "about:blank".equals(active.url))) {
             active.url = url;
@@ -662,7 +680,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		}
         showScreen(2);
 		vazio.setVisibility(View.GONE);
-		Dados.edit().putString("vazio", "desativado").apply();
+		if (!isPrivateTab()) Dados.edit().putString("vazio", "desativado").apply();
 		logDiagnostic("Pesquisa enviada pelo botão ou teclado");
 		return true;
 	}
@@ -736,7 +754,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		loadUrlWithPrivacyHeaders(destination);
 		showScreen(2);
 		vazio.setVisibility(View.GONE);
-		Dados.edit().putString("vazio", "desativado").apply();
+		if (!isPrivateTab()) Dados.edit().putString("vazio", "desativado").apply();
 	}
 
 	private void refreshSearchSuggestions(String rawQuery) {
@@ -752,6 +770,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
 		final String query = rawQuery == null ? "" : rawQuery.trim();
 
+        if (isPrivateTab() && query.isEmpty()) return;
 		if (query.isEmpty()) {
 			String activeUrl = (searchReturnScreen == 2 && geckoEngine != null)
 				? geckoEngine.getCurrentUri() : null;
@@ -864,6 +883,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		primaryRow.setOnClickListener(v -> submitSearch());
 		searchSuggestionsContainer.addView(primaryRow, new LinearLayout.LayoutParams(-1, -2));
 
+        if (isPrivateTab()) return;
 		String lower = query.toLowerCase(Locale.ROOT);
 		List<String> recentSearches = browserLibraryStore.getRecentSearches();
 		int matchedQueries = 0;
@@ -1134,6 +1154,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private static final int MAX_DIAGNOSTIC_BYTES = 262144;
 	private static volatile java.io.File diagnosticDirectory;
 	private static boolean diagnosticCrashHandlerInstalled;
+    private static volatile boolean privateDiagnostics;
 
 	private static final java.util.concurrent.ThreadPoolExecutor DIAGNOSTIC_EXECUTOR =
 		new java.util.concurrent.ThreadPoolExecutor(
@@ -1278,7 +1299,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			writer.write("] ");
 			writer.write(event);
 			writer.write("\n");
-			if (error != null) {
+            if (error != null && privateDiagnostics) {
+                writer.write("Falha durante sessão privada: " + error.getClass().getSimpleName() + "\n");
+            } else if (error != null) {
 				java.io.StringWriter trace = new java.io.StringWriter();
 				error.printStackTrace(new java.io.PrintWriter(trace));
 				String stack = trace.toString();
@@ -1427,6 +1450,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
         updateBrowserActivity();
         updateDefaultBrowserStatus();
+        if (privateNotificationStarted && !PrivateBrowsingService.canNotify(this)) closePrivateBrowsing();
         if (extensionManager != null) {
             extensionManager.setActive(true);
             if (pendingExtensionFile != null) {
@@ -1504,6 +1528,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (externalLinkDialog != null) externalLinkDialog.dismiss();
         externalLinkDialog = null;
         dismissWebContextMenu();
+        pendingPrivateRequest = false;
+        pendingPrivateUrl = null;
+        closePrivateBrowsing();
+        PrivateBrowsingService.stop(this);
         for (File file : privateImageExports) file.delete();
         privateImageExports.clear();
         if (translationOffers != null) translationOffers.close();
@@ -1628,7 +1656,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         final GeckoSession translatingSession = geckoEngine.getSession();
         final String translatingUri = geckoEngine.getCurrentUri();
         final long documentEpoch = translationDocumentEpoch;
-		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
+		final BottomSheetDialog sheet = trackPrivateDialog(SnavSnackbar.track(new BottomSheetDialog(this)));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(28));
@@ -1846,7 +1874,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			showFeedback("Abra uma página HTTPS para usar o modo de leitura", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			return;
 		}
-		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
+		final BottomSheetDialog sheet = trackPrivateDialog(SnavSnackbar.track(new BottomSheetDialog(this)));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(28));
@@ -2336,7 +2364,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         int onSurfaceVariantColor = themeColor(
             com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
         CharSequence address = formatAddressForToolbar(uri, onSurfaceColor, onSurfaceVariantColor);
-        text_barra.setText(isPrivateTab() ? android.text.TextUtils.concat("Privada · ", address) : address);
+        text_barra.setText(isPrivateTab() ? android.text.TextUtils.concat("Anônima · ", address) : address);
     }
 
     static CharSequence formatAddressForToolbar(String uri, int hostColor, int pathColor) {
@@ -2459,7 +2487,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (homeShortcuts == null || browserLibraryStore == null) return;
         homeShortcuts.removeAllViews();
         View card = (View) homeShortcuts.getParent();
-        boolean visible = Dados.getBoolean("home_shortcuts_visible", true);
+        boolean visible = !isPrivateTab() && Dados.getBoolean("home_shortcuts_visible", true);
         if (!visible) {
             card.setVisibility(View.GONE);
             return;
@@ -2701,7 +2729,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void showShortcutMenu(final BrowserLibraryStore.Entry entry, final boolean pinned) {
-        final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
+        final BottomSheetDialog sheet = trackPrivateDialog(SnavSnackbar.track(new BottomSheetDialog(this)));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(22), dp(8), dp(22), dp(24));
@@ -2872,7 +2900,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 if (!valid.getAsBoolean()) { showFeedback("A página mudou. Abra o menu novamente.", null, null); return; }
                 WebContextActions.Action action = actions.get(index);
                 switch (action.kind) {
-                    case OPEN_LINK: createBrowserTab(action.value, false); break;
+                    case OPEN_LINK: createBrowserTab(action.value, privateMode); break;
                     case OPEN_PRIVATE: createBrowserTab(action.value, true); break;
                     case COPY_LINK: copyContextText("Endereço", action.value); break;
                     case SHARE_LINK: shareContextAddress(action.value); break;
@@ -2930,11 +2958,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     showFeedback("Imagem indisponível: resposta inválida, acesso negado ou redirecionamento não suportado.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); return;
                 }
                 response.setReadTimeoutMillis(30000);
+                if (privateMode) privateDownloadResponses.add(response);
                 try {
                     downloadExecutor.execute(() -> {
                         File file = null;
                         try { file = ContextImageStore.stage(getCacheDir(), response.body, mime, privateMode); }
                         catch (IOException | RuntimeException ignored) { closeResponseBody(response); }
+                        privateDownloadResponses.remove(response);
                         final File ready = file;
                         runOnUiThread(() -> {
                             contextImageBusy = false;
@@ -3087,7 +3117,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                                 new GeckoResult.Consumer<WebResponse>() {
                                     @Override public void accept(WebResponse response) {
                                         if (!valid.getAsBoolean()) { closeResponseBody(response); return; }
-                                        handleGeckoDownload(response);
+                                        handleGeckoDownload(response, privateMode);
                                     }
                                 }, new GeckoResult.Consumer<Throwable>() {
                                     @Override public void accept(Throwable error) {
@@ -3235,14 +3265,138 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         return activeBrowserTab >= 0 && activeBrowserTab < browserTabs.size() && browserTabs.get(activeBrowserTab).privateMode;
     }
 
+    private boolean hasPrivateTabs() {
+        for (BrowserTab tab : browserTabs) if (tab.privateMode) return true;
+        return false;
+    }
+
+    private boolean preparePrivateBrowsing(String url) {
+        if (!activityResumed || isFinishing() || isDestroyed()) return false;
+        if (!PrivateBrowsingService.canNotify(this)) {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED && !pendingPrivateRequest) {
+                pendingPrivateRequest = true; pendingPrivateUrl = url;
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQUEST_PRIVATE_NOTIFICATIONS);
+            } else {
+                showSnavDecisionSheet("Notificação da sessão anônima",
+                    "Permita notificações no Android para manter disponível a ação de encerrar todas as abas anônimas. Nenhuma sessão foi iniciada.",
+                    "Configurações", "Cancelar", () -> startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())), null);
+            }
+            return false;
+        }
+        if (!privateNotificationStarted) {
+            try {
+                PrivateBrowsingService.start(this, this);
+                privateNotificationStarted = true;
+            } catch (RuntimeException error) {
+                showFeedback("Não foi possível iniciar a notificação da sessão anônima", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private <T extends android.app.Dialog> T trackPrivateDialog(T dialog) {
+        if (isPrivateTab()) {
+            privateDialogs.removeIf(reference -> reference.get() == null);
+            privateDialogs.add(new java.lang.ref.WeakReference<>(dialog));
+        }
+        return dialog;
+    }
+
+    private void clearPrivateArtifacts() {
+        ArrayList<java.lang.ref.WeakReference<android.app.Dialog>> dialogs = new ArrayList<>(privateDialogs);
+        privateDialogs.clear();
+        for (java.lang.ref.WeakReference<android.app.Dialog> reference : dialogs) {
+            android.app.Dialog dialog = reference.get();
+            if (dialog != null && dialog.isShowing()) dialog.cancel();
+        }
+        for (File file : new ArrayList<>(privateImageExports)) {
+            try {
+                Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+                revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (RuntimeException ignored) { }
+            file.delete();
+        }
+        privateImageExports.clear();
+        ContextImageStore.clearPrivate(getCacheDir());
+        if (geckoPrompts != null) geckoPrompts.clearPrivateFiles();
+        synchronized (privateDownloadResponses) {
+            for (WebResponse response : privateDownloadResponses) closeResponseBody(response);
+            privateDownloadResponses.clear();
+        }
+        confirmedPrivateDownloads.clear();
+        if (pendingGeckoDownload != null && pendingGeckoDownloadPrivate) {
+            closeResponseBody(pendingGeckoDownload); pendingGeckoDownload = null;
+            pendingGeckoDownloadName = null; pendingGeckoDownloadPrivate = false;
+        }
+    }
+
+    /** Idempotent endpoint shared by UI, notification, task removal and destruction. */
+    @Override public void closePrivateBrowsing() {
+        if (closingPrivateBrowsing) return;
+        closingPrivateBrowsing = true;
+        try {
+            pendingPrivateRequest = false; pendingPrivateUrl = null;
+            privateBrowsingEpoch++;
+            ArrayList<BrowserTab> removed = new ArrayList<>();
+            for (BrowserTab tab : browserTabs) if (tab.privateMode) removed.add(tab);
+            if (removed.isEmpty()) { clearPrivateArtifacts(); return; }
+            dismissWebContextMenu();
+            clearTransientPermissionConsent();
+            if (pendingAndroidPermissionSession != null && pendingAndroidPermissionSession.getSettings().getUsePrivateMode()) {
+                if (pendingAndroidPermissionCallback != null) pendingAndroidPermissionCallback.reject();
+                pendingAndroidPermissionCallback = null; pendingAndroidPermissionSession = null;
+                pendingAndroidPermissionOrigin = null; pendingAndroidPermissions = null;
+            }
+            if (pendingMediaPermissionCallback != null) { pendingMediaPermissionCallback.reject(); pendingMediaPermissionCallback = null; }
+            for (GeckoResult<Integer> permission : new ArrayList<>(pendingContentPermissions)) finishContentPermission(permission, false);
+            if (activeMenuSheet != null) activeMenuSheet.dismiss();
+            if (activePanel != null) activePanel.dismiss();
+            boolean wasPrivate = isPrivateTab();
+            BrowserTab selected = wasPrivate ? null : browserTabs.get(activeBrowserTab);
+            browserTabs.removeAll(removed);
+            if (browserTabs.isEmpty()) browserTabs.add(new BrowserTab("Nova aba", null, null));
+            activeBrowserTab = selected == null ? 0 : browserTabs.indexOf(selected);
+            if (geckoEngine != null && wasPrivate) {
+                clearTransientPermissionConsent();
+                edittext1.setText("");
+                if (searchSuggestionsContainer != null) searchSuggestionsContainer.removeAllViews();
+                activateSelectedBrowserTab(browserTabs.get(activeBrowserTab));
+            }
+            for (BrowserTab tab : removed) {
+                if (geckoEngine != null && tab.geckoSession != null) geckoEngine.closeTabSession(tab.geckoSession);
+                tab.geckoSession = null; tab.state = null; tab.thumbnail = null; tab.url = null; tab.title = null;
+            }
+            clearPrivateArtifacts();
+            updateTabCounter(); persistBrowserTabs(); updateTopBar();
+        } finally {
+            privateNotificationStarted = false;
+            PrivateBrowsingService.stop(this);
+            closingPrivateBrowsing = false;
+        }
+    }
+
     private void syncPrivateWindow() {
-        boolean anyPrivate = false;
-        for (BrowserTab tab : browserTabs) if (tab.privateMode) { anyPrivate = true; break; }
+        boolean anyPrivate = hasPrivateTabs();
+        privateDiagnostics = anyPrivate;
+        TextView privateNotice = findViewById(R.id.private_browsing_notice);
+        if (privateNotice != null) privateNotice.setVisibility(isPrivateTab() ? View.VISIBLE : View.GONE);
+        if (text_icon != null) text_icon.setText(isPrivateTab() ? "Anônimo" : getString(R.string.app_name));
+        if (Build.VERSION.SDK_INT >= 26 && geckoView != null) geckoView.setImportantForAutofill(isPrivateTab()
+            ? View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS : View.IMPORTANT_FOR_AUTOFILL_AUTO);
+        if (Build.VERSION.SDK_INT >= 29 && geckoView != null) geckoView.setImportantForContentCapture(isPrivateTab()
+            ? View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS : View.IMPORTANT_FOR_CONTENT_CAPTURE_AUTO);
         if (anyPrivate) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         else {
             getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-            for (File file : new ArrayList<>(privateImageExports)) file.delete();
-            privateImageExports.clear();
+            if (privateNotificationStarted) {
+                clearPrivateArtifacts();
+                privateBrowsingEpoch++;
+                privateNotificationStarted = false;
+                PrivateBrowsingService.stop(this);
+            }
         }
     }
 
@@ -3421,6 +3575,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             target.geckoSession = geckoEngine.createTabSession(target.privateMode);
             newlyCreatedSession = true;
         }
+        if (geckoEngine.getSession().getSettings().getUsePrivateMode() != target.privateMode) {
+            edittext1.setText("");
+            if (searchSuggestionsContainer != null) searchSuggestionsContainer.removeAllViews();
+        }
+        if (isSearchScreenVisible()) closeSearchScreen(false);
         geckoEngine.selectSession(target.geckoSession);
         geckoEngine.setDesktopMode(target.desktopMode);
         clearTransientPermissionConsent();
@@ -3469,13 +3628,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
     }
 
-    private void createBrowserTab() { createBrowserTab(null); }
+    private void createBrowserTab() { createBrowserTab(null, false); }
 
     private void createBrowserTab(String url) { createBrowserTab(url, isPrivateTab()); }
 
     private void createBrowserTab(String url, boolean privateMode) {
         if (browserTabs.size() >= 12) { showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT); return; }
-        BrowserTab created = new BrowserTab(privateMode ? "Aba privada" : "Nova aba", url, null);
+        if (privateMode && !preparePrivateBrowsing(url)) return;
+        BrowserTab created = new BrowserTab(privateMode ? "Nova aba anônima" : "Nova aba", url, null);
         created.privateMode = privateMode;
         browserTabs.add(created);
         updateTabCounter();
@@ -3487,6 +3647,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (index < 0 || index >= browserTabs.size()) return;
         if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         if (browserTabs.size() <= 1) {
+            if (isPrivateTab()) {
+                edittext1.setText("");
+                if (searchSuggestionsContainer != null) searchSuggestionsContainer.removeAllViews();
+            }
             exitReaderMode();
             readerCheckId++;
             currentPageReaderable = false;
@@ -3602,7 +3766,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void showMenuBottomSheet() {
         if (isFinishing() || isDestroyed()) return;
         if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
-        final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
+        final BottomSheetDialog sheet = trackPrivateDialog(SnavSnackbar.track(new BottomSheetDialog(this)));
         activeMenuSheet = sheet;
         sheet.setOnDismissListener(dialog -> {
             if (activeMenuSheet == sheet) activeMenuSheet = null;
@@ -3904,6 +4068,22 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
                     sheet.dismiss();
                     if (extensionManager != null) extensionManager.show();
+                });
+        }
+
+        LinearLayout privateActions = addMenuGroupCard(root, cardSurfaceColor, 12);
+        addMenuCardRow(privateActions, R.drawable.ms_domino_mask, "Nova aba anônima", null,
+            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+            primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                sheet.dismiss();
+                createBrowserTab(null, true);
+            });
+        if (hasPrivateTabs()) {
+            addMenuCardDivider(privateActions, dividerColor);
+            addMenuCardRow(privateActions, R.drawable.ms_close, "Encerrar navegação anônima", null,
+                null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                    sheet.dismiss(); closePrivateBrowsing();
                 });
         }
 
@@ -5048,6 +5228,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             overflowMenuList.removeAllViews();
             addTabsOverflowRow(overflowMenuList, R.drawable.ms_add, "Nova aba",
                 onSurfaceColor, onSurfaceVariantColor, rippleColor, triggerNewTab);
+            addMenuCardDivider(overflowMenuList, dividerColor);
+            addTabsOverflowRow(overflowMenuList, R.drawable.ms_domino_mask, "Nova aba anônima",
+                onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
+                    overflowOverlay.setVisibility(View.GONE);
+                    hideKeyboard.run(); sheet.dismiss(); createBrowserTab(null, true);
+                });
             if (browserTabs.size() > 1) {
                 addMenuCardDivider(overflowMenuList, dividerColor);
                 addTabsOverflowRow(overflowMenuList, R.drawable.ms_close, "Fechar aba atual",
@@ -5218,7 +5404,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         final BrowserTab tab = browserTabs.get(tabIndex);
         final boolean isActive = tabIndex == activeBrowserTab;
         final boolean isBlankTab = tab.url == null || tab.url.isEmpty() || "about:blank".equals(tab.url);
-        final String displayTitle = (tab.privateMode ? "Privada · " : "") + tabDisplayTitle(tab);
+        final String displayTitle = (tab.privateMode ? "Anônima · " : "") + tabDisplayTitle(tab);
         final String displaySubtitle = tabDisplaySubtitle(tab);
 
         MaterialCardView card = new MaterialCardView(this);
@@ -5246,7 +5432,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         ImageView favicon = new ImageView(this);
         favicon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         favicon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        if (isBlankTab) {
+        if (tab.privateMode) {
+            favicon.setImageResource(R.drawable.ms_domino_mask);
+            favicon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+        } else if (isBlankTab) {
             favicon.setImageResource(R.drawable.ms_tab);
             favicon.setImageTintList(ColorStateList.valueOf(isActive ? primaryColor : onSurfaceVariantColor));
         } else {
@@ -5304,7 +5493,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             placeholder.setPadding(dp(12), dp(12), dp(12), dp(12));
 
             ImageView previewIcon = new ImageView(this);
-            previewIcon.setImageResource(isBlankTab ? R.drawable.ms_tab : R.drawable.ms_language);
+            previewIcon.setImageResource(tab.privateMode ? R.drawable.ms_domino_mask : isBlankTab ? R.drawable.ms_tab : R.drawable.ms_language);
             previewIcon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
             previewIcon.setAlpha(0.72f);
             placeholder.addView(previewIcon, new LinearLayout.LayoutParams(dp(28), dp(28)));
@@ -6692,7 +6881,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		final Uri pageUri = currentUrl == null ? null : Uri.parse(currentUrl);
 		final String scheme = pageUri == null ? null : pageUri.getScheme();
 		final String host = pageUri == null ? null : pageUri.getHost();
-		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
+		final BottomSheetDialog sheet = trackPrivateDialog(SnavSnackbar.track(new BottomSheetDialog(this)));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(siteInfoDp(24), siteInfoDp(22), siteInfoDp(24), siteInfoDp(28));
@@ -6720,7 +6909,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		addSiteInfoRow(content, "JavaScript", javaScriptEnabled ? "Ativado para o navegador" : "Desativado para o navegador");
 
 		TextView clearData = new TextView(this);
-		clearData.setText("Limpar dados deste site");
+        final boolean privateSite = isPrivateTab();
+		clearData.setText(privateSite ? "Encerrar sessão anônima" : "Limpar dados deste site");
 		clearData.setTextColor(themeColor(com.google.android.material.R.attr.colorOnPrimary, android.R.color.white));
 		clearData.setTextSize(14);
 		clearData.setGravity(Gravity.CENTER);
@@ -6735,6 +6925,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		content.addView(clearData, clearDataParams);
 		clearData.setOnClickListener(new View.OnClickListener() {
 			@Override public void onClick(View view) {
+                if (privateSite) {
+                    sheet.dismiss();
+                    showSnavDecisionSheet("Encerrar navegação anônima?", "Todas as abas anônimas serão fechadas. Os dados das abas normais não serão apagados.",
+                        "Encerrar", "Cancelar", MainActivity.this::closePrivateBrowsing, null);
+                    return;
+                }
 				if (host == null || geckoEngine == null) {
 					showFeedback("Abra um site para limpar os dados", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 					return;
@@ -6800,6 +6996,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			@Override
 	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_PRIVATE_NOTIFICATIONS) {
+            boolean requested = pendingPrivateRequest;
+            String url = pendingPrivateUrl;
+            pendingPrivateRequest = false; pendingPrivateUrl = null;
+            if (requested && PrivateBrowsingService.canNotify(this)) createBrowserTab(url, true);
+            else showFeedback("A navegação anônima não foi iniciada: permita a notificação de sessão nas configurações do Android.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+            return;
+        }
         if (geckoPrompts != null && geckoPrompts.onRequestPermissionsResult(requestCode)) return;
         if (extensionManager != null && extensionManager.onRequestPermissionsResult(requestCode)) return;
 		if (requestCode == 4103) {
@@ -6821,7 +7025,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					if (locationPermission && locationAvailable) continue;
 					if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED
 						&& !shouldShowRequestPermissionRationale(permission)) {
-						Dados.edit().putBoolean(permissionDenialKey(permission), true).apply();
+                        if (requestingSession == null || !requestingSession.getSettings().getUsePrivateMode())
+						    Dados.edit().putBoolean(permissionDenialKey(permission), true).apply();
 					}
 				}
 			}
@@ -7028,7 +7233,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					private BottomSheetDialog showSnavDecisionSheet(String titleText, String messageText,
 		String positiveText, String negativeText, final Runnable positiveAction,
 		final Runnable negativeAction) {
-		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
+		final BottomSheetDialog sheet = trackPrivateDialog(SnavSnackbar.track(new BottomSheetDialog(this)));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(24));
@@ -7316,7 +7521,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
                 }
                 if (session.getSettings().getUsePrivateMode()
-                    && permission.permission == GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION)
+                    && (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION
+                        || permission.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE))
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
                 String label = requestableContentPermissionLabel(permission.permission);
                 final String topOrigin = geckoEngine == null ? null : geckoEngine.getCurrentUri();
@@ -7688,6 +7894,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
 		private void clearGeckoBrowsingData() {
 		if (geckoEngine == null) return;
+        if (isPrivateTab()) {
+            closePrivateBrowsing();
+            showFeedback("Sessão anônima encerrada; dados normais preservados", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+            return;
+        }
 		geckoEngine.clearBrowsingData().accept(
 			new GeckoResult.Consumer<Void>() {
 				@Override public void accept(Void ignored) {
@@ -7757,7 +7968,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		return name.isEmpty() ? "download" : name;
 	}
 
-	private void handleGeckoDownload(final WebResponse response) {
+    private void handleGeckoDownload(final WebResponse response) {
+        handleGeckoDownload(response, isPrivateTab());
+    }
+
+	private void handleGeckoDownload(final WebResponse response, final boolean privateMode) {
 		if (response == null || response.body == null || response.uri == null || !response.isSecure
 			|| response.statusCode < 200 || response.statusCode >= 300) {
 			closeResponseBody(response);
@@ -7770,16 +7985,25 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			showFeedback("Download bloqueado: somente HTTPS é permitido", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return;
 		}
+        if (privateMode && !hasPrivateTabs()) { closeResponseBody(response); return; }
+        final long privateEpoch = privateBrowsingEpoch;
+        if (privateMode) privateDownloadResponses.add(response);
 		String disposition = responseHeader(response, "Content-Disposition");
 		final String name = guessDownloadFileName(response.uri, disposition);
 		response.setReadTimeoutMillis(120000);
 		showSnavDecisionSheet("Salvar download?",
-			"Salvar " + name + " na pasta Downloads",
+			"Salvar " + name + " na pasta Downloads" + (privateMode
+                ? ". Este arquivo ficará no dispositivo mesmo após encerrar a navegação anônima. Downloads incompletos serão cancelados ao encerrar a sessão." : ""),
 			"Baixar", "Cancelar", new Runnable() {
 				@Override public void run() {
+                    if (privateMode) {
+                        if (privateEpoch != privateBrowsingEpoch || !privateDownloadResponses.contains(response)) { closeResponseBody(response); return; }
+                        confirmedPrivateDownloads.add(response);
+                    }
 					if (Build.VERSION.SDK_INT < 29 && Build.VERSION.SDK_INT >= 23
 						&& checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
 						pendingGeckoDownload = response;
+                        pendingGeckoDownloadPrivate = privateMode;
 						pendingGeckoDownloadName = name;
 						requestPermissions(new String[] { android.Manifest.permission.WRITE_EXTERNAL_STORAGE }, 4104);
 					} else {
@@ -7787,7 +8011,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					}
 				}
 			}, new Runnable() {
-				@Override public void run() { closeResponseBody(response); }
+				@Override public void run() {
+                    privateDownloadResponses.remove(response);
+                    confirmedPrivateDownloads.remove(response);
+                    closeResponseBody(response);
+                }
 			});
 	}
 
@@ -7809,6 +8037,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	}
 
     private void updateDownloadNotification(int id, DownloadStatus status, boolean finished, boolean failed) {
+        if (status.privateMode) return; // The private-session notification never discloses file names/URLs.
         android.app.NotificationManager manager = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -7833,13 +8062,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
 	private void saveGeckoDownload(final WebResponse response, final String fileName) {
+        final boolean privateMode = confirmedPrivateDownloads.remove(response);
+        final long privateEpoch = privateBrowsingEpoch;
 		if (downloadExecutor == null || downloadExecutor.isShutdown()) {
 			closeResponseBody(response);
 			return;
 		}
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
             != android.content.pm.PackageManager.PERMISSION_GRANTED
-            && !Dados.getBoolean("download_notification_asked", false)
+            && !privateMode && !Dados.getBoolean("download_notification_asked", false)
             && pendingNotificationPermission == null && pendingAndroidPermissionCallback == null) {
             Dados.edit().putBoolean("download_notification_asked", true).apply();
             pendingDownloadNotificationPermission = true;
@@ -7847,9 +8078,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
         long length = -1;
         try { length = Long.parseLong(responseHeader(response, "Content-Length")); } catch (Exception ignored) { }
-        final DownloadStatus status = new DownloadStatus(fileName, length);
+        final DownloadStatus status = new DownloadStatus(fileName, length, privateMode);
         final int notificationId = DOWNLOAD_IDS.incrementAndGet();
-        ACTIVE_DOWNLOADS.put(notificationId, status);
+        if (!privateMode) ACTIVE_DOWNLOADS.put(notificationId, status);
         updateDownloadNotification(notificationId, status, false, false);
 		try {
 			downloadExecutor.execute(new Runnable() {
@@ -7857,6 +8088,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				Uri mediaUri = null;
 				java.io.File legacyFile = null;
 				try {
+                    if (privateMode && !privateDownloadResponses.contains(response)) throw new IOException("Sessão encerrada");
 					java.io.OutputStream output;
 					if (Build.VERSION.SDK_INT >= 29) {
 						android.content.ContentValues values = new android.content.ContentValues();
@@ -7879,7 +8111,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 						byte[] buffer = new byte[32768];
 						int read;
                         long lastUpdate = 0;
-						while ((read = input.read(buffer)) != -1) {
+                        while ((read = input.read(buffer)) != -1) {
+                            if (privateMode && !privateDownloadResponses.contains(response)) throw new IOException("Sessão encerrada");
                             stream.write(buffer, 0, read);
                             status.bytes += read;
                             long now = android.os.SystemClock.elapsedRealtime();
@@ -7890,6 +8123,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                         }
 						stream.flush();
 					}
+                    synchronized (privateDownloadResponses) {
+                        if (privateMode && !privateDownloadResponses.contains(response)) throw new IOException("Sessão encerrada");
 					if (Build.VERSION.SDK_INT >= 29 && mediaUri != null) {
 						android.content.ContentValues ready = new android.content.ContentValues();
 						ready.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
@@ -7898,11 +8133,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 						android.media.MediaScannerConnection.scanFile(getApplicationContext(),
 							new String[] { legacyFile.getAbsolutePath() }, null, null);
 					}
+                        privateDownloadResponses.remove(response);
+                    }
                     ACTIVE_DOWNLOADS.remove(notificationId);
                     updateDownloadNotification(notificationId, status, true, false);
 					runOnUiThread(new Runnable() {
 						@Override public void run() {
-							if (!isFinishing() && !isDestroyed()) showFeedback("Download salvo na pasta Downloads", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+							if (!isFinishing() && !isDestroyed() && (!privateMode || privateEpoch == privateBrowsingEpoch)) showFeedback("Download salvo na pasta Downloads", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 						}
 					});
 				} catch (final Exception error) {
@@ -7914,13 +8151,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					logDiagnostic("Falha ao salvar download Gecko: " + error.getClass().getSimpleName());
 					runOnUiThread(new Runnable() {
 						@Override public void run() {
-							if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível salvar o download", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+							if (!isFinishing() && !isDestroyed() && (!privateMode || privateEpoch == privateBrowsingEpoch)) showFeedback("Não foi possível salvar o download", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 						}
 					});
-				}
+				} finally { privateDownloadResponses.remove(response); }
 			}
 			});
 		} catch (java.util.concurrent.RejectedExecutionException error) {
+            privateDownloadResponses.remove(response);
             ACTIVE_DOWNLOADS.remove(notificationId);
             updateDownloadNotification(notificationId, status, false, true);
 			closeResponseBody(response);
@@ -8211,12 +8449,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     openExternalUri(uri);
                 }
                 @Override public void onExtensionInstallRequested(final String uri) {
+                    if (isPrivateTab()) { showFeedback("Instale extensões em uma aba normal", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); return; }
                     if (extensionManager != null) extensionManager.installFromPage(uri);
                 }
                 @Override public void onNewTabRequested(final String uri) {
                     final boolean privateMode = isPrivateTab();
+                    final long epoch = privateBrowsingEpoch;
                     new Handler(Looper.getMainLooper()).post(new Runnable() {
                         @Override public void run() {
+                            if (geckoEngine == null || isFinishing() || isDestroyed()
+                                || (privateMode && epoch != privateBrowsingEpoch)) return;
                             Uri requested = Uri.parse(uri);
                             if (!"https".equalsIgnoreCase(requested.getScheme()) || requested.getHost() == null || requested.getUserInfo() != null) return;
                             if (browserTabs.size() >= 12) {

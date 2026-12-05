@@ -281,6 +281,23 @@
                             android:fontFamily="sans" />
                     </LinearLayout>
 
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/private_browsing_notice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="24dp"
+                        android:padding="16dp"
+                        android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        android:text="Navegação anônima
+
+Você está em uma sessão privada. O histórico e os dados de sites desta sessão não serão salvos ao encerrá-la. Abas normais permanecem separadas.
+
+Arquivos baixados, favoritos salvos e conteúdo copiado ou compartilhado por você podem permanecer fora da sessão. Os sites, sua rede e seu provedor ainda podem identificar sua atividade.
+
+Para encerrar todas as abas anônimas, toque na notificação do Android. Sair completamente do Snav também encerra a sessão."
+                        android:visibility="gone" />
+
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/home_shortcuts_card"
                         android:layout_width="match_parent"

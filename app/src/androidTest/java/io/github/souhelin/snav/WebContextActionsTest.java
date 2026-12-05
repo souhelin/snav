@@ -74,6 +74,8 @@ public class WebContextActionsTest {
             assertFalse(url, WebContextActions.secure(url));
     }
     @Test public void callbackUsesNativePrivateSessionAndNeverPersistsPrivateTabs() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) InstrumentationRegistry.getInstrumentation().getUiAutomation()
+            .grantRuntimePermission(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName(), android.Manifest.permission.POST_NOTIFICATIONS);
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(a -> {
                 GeckoEngineController engine = (GeckoEngineController) field(a, "geckoEngine");
