@@ -4113,6 +4113,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private List<SettingsSearchController.Entry> settingsSearchEntries() {
         List<SettingsSearchController.Entry> entries = new ArrayList<>();
         LinearLayout parent = findViewById(R.id.linear33);
+        if (parent == null || isFinishing() || isDestroyed()) return entries;
         for (String[] destination : new String[][] {{"Aparência", "appearance"}, {"Privacidade e conteúdo", "privacy"}}) {
             LinearLayout contents = findViewById("appearance".equals(destination[1]) ? R.id.tools_appearance : R.id.tools_privacy);
             String title = destination[0];
@@ -4131,7 +4132,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void collectSettingsSearchEntries(View view, String section, String context,
             List<SettingsSearchController.Entry> entries, java.util.function.Consumer<View> navigate, boolean root) {
-        if (!root && view.getVisibility() != View.VISIBLE) return;
+        if (view == null || (!root && view.getVisibility() != View.VISIBLE)) return;
         if (view.getId() == R.id.linear_tela3_base) return;
         if (view.isEnabled() && (view.hasOnClickListeners() || view instanceof android.widget.CompoundButton)) {
             ArrayList<String> labels = new ArrayList<>();

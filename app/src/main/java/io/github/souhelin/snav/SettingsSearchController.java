@@ -81,7 +81,9 @@ final class SettingsSearchController {
 
     private void render(String query) {
         results.removeAllViews();
-        List<Entry> matches = matching(entries.get(), query);
+        // Closing/destroying a search must not traverse a detached Activity layout.
+        List<Entry> matches = normalize(query).isEmpty() || activity.isFinishing() || activity.isDestroyed()
+            ? java.util.Collections.emptyList() : matching(entries.get(), query);
         MaterialTextView status = new MaterialTextView(activity);
         status.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium);
         status.setPadding(0, 0, 0, Math.round(12 * activity.getResources().getDisplayMetrics().density));
