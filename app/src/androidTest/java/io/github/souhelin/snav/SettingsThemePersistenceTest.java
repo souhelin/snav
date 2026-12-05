@@ -54,6 +54,11 @@ public class SettingsThemePersistenceTest {
                         int text = MaterialColors.getColor(activity, com.google.android.material.R.attr.colorOnSurface, 0);
                         assertTrue(ColorUtils.calculateContrast(text, surface) >= 4.5);
                         assertNotNull(activity.findViewById(R.id.settings_toolbar));
+                        for (int id : new int[]{R.id.linear_limpar_dados2, R.id.button_extensions, R.id.checkbox_brilho}) {
+                            View control = activity.findViewById(id);
+                            assertEquals("Altura acompanha conteúdo/escala de fonte", ViewGroup.LayoutParams.WRAP_CONTENT, control.getLayoutParams().height);
+                            assertTrue("Alvo de toque não deve encolher", control.getMinimumHeight() >= Math.round(56 * activity.getResources().getDisplayMetrics().density));
+                        }
                         for (Map.Entry<String, android.widget.LinearLayout> category : categories(activity).entrySet()) {
                             assertEquals(View.GONE, category.getValue().getVisibility());
                             assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, category.getValue().getLayoutParams().height);

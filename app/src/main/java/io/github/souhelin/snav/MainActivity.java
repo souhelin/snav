@@ -4297,6 +4297,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void normalizeSettingsControls(View view) {
         android.view.ViewGroup.LayoutParams params = view.getLayoutParams();
+        if (view.isClickable()) {
+            view.setMinimumHeight(Math.max(view.getMinimumHeight(), dp(56)));
+            if (params != null && params.height > 0) { params.height = -2; view.setLayoutParams(params); }
+        }
         if (params != null && params.height > 0 && view instanceof android.view.ViewGroup) {
             params.height = -2; view.setLayoutParams(params);
         }
