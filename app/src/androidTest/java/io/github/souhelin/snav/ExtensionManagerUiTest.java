@@ -7,8 +7,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.widget.ListView;
-import androidx.appcompat.app.AlertDialog;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -51,23 +52,37 @@ public class ExtensionManagerUiTest {
         } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
     }
 
+    private static View findText(View view, String text) {
+        if (view instanceof TextView && text.contentEquals(((TextView) view).getText())) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View match = findText(group.getChildAt(i), text);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
     @Test public void catalogOpensInNewBrowserTabAndXpiRemainsInMenu() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
                 try {
                     ExtensionManager manager = (ExtensionManager) field(MainActivity.class, "extensionManager").get(activity);
                     assertNotNull(manager);
-                    AlertDialog dialog = manager.show();
-                    assertNotNull(dialog);
-                    ListView menu = dialog.getListView();
-                    assertEquals("Instaladas", menu.getAdapter().getItem(0));
-                    assertEquals("Ações das extensões", menu.getAdapter().getItem(1));
-                    assertEquals("Catálogo Mozilla", menu.getAdapter().getItem(2));
-                    assertEquals("Instalar arquivo XPI", menu.getAdapter().getItem(3));
-                    assertEquals(5, menu.getAdapter().getCount());
+                    MainActivity.BrowserPanel panel = manager.show();
+                    assertNotNull(panel);
+                    assertTrue(panel.isShowing());
+                    for (String label : new String[]{"Instaladas", "Ações das extensões", "Catálogo Mozilla",
+                            "Instalar arquivo XPI", "Sobre a compatibilidade"}) {
+                        assertNotNull(label, findText(panel.frame, label));
+                    }
                     List<?> tabs = (List<?>) field(MainActivity.class, "browserTabs").get(activity);
                     int previous = tabs.size();
-                    menu.performItemClick(menu.getChildAt(2), 2, menu.getAdapter().getItemId(2));
+                    View catalog = findText(panel.frame, "Catálogo Mozilla");
+                    assertNotNull(catalog);
+                    catalog.performClick();
+                    assertFalse(panel.isShowing());
                     assertEquals(previous + 1, tabs.size());
                     Object newTab = tabs.get(tabs.size() - 1);
                     assertEquals(ExtensionManager.MOZILLA_CATALOG_URL, field(newTab.getClass(), "url").get(newTab));

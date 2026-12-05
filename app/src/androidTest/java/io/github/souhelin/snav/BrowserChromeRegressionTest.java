@@ -212,7 +212,7 @@ public class BrowserChromeRegressionTest {
                 assertNotNull(homeSheet);
                 View homeRoot = homeSheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
                 assertNotNull(homeRoot);
-                for (String label : new String[]{"Extensões", "Histórico", "Favoritos", "Downloads", "Abas", "Configurar atalhos", "Ferramentas"}) {
+                for (String label : new String[]{"Extensões", "Histórico", "Favoritos", "Downloads", "Abas", "Configurar atalhos", "Configurações"}) {
                     assertNotNull("Esperado no menu inicial: " + label, findVisibleText(homeRoot, label));
                 }
                 for (String absent : new String[]{"Voltar", "Avançar", "Compartilhar", "Mais", "VPN", "Senhas", "Site de computador", "Entrar", "Imprimir"}) {
@@ -230,7 +230,7 @@ public class BrowserChromeRegressionTest {
                 for (String label : new String[]{"Voltar", "Avançar", "Compartilhar",
                     "Salvar nos favoritos", "Informações do site", "Modo de leitura", "Site de computador",
                     "Extensões", "Mais", "Histórico", "Favoritos", "Downloads", "Abas",
-                    "Configurar atalhos", "Ferramentas"}) {
+                    "Configurar atalhos", "Configurações"}) {
                     assertNotNull("Esperado no menu de navegação: " + label, findVisibleText(browserRoot, label));
                 }
                 assertTrue("Ação de recarregar/parar deve estar visível",

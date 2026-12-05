@@ -3800,7 +3800,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 showShortcutMenu(null, false);
             });
         addMenuCardDivider(settingsCard, dividerColor);
-        addMenuCardRow(settingsCard, R.drawable.ms_build, "Ferramentas", null,
+        addMenuCardRow(settingsCard, R.drawable.ms_build, "Configurações", null,
             null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
             primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
                 sheet.dismiss();
@@ -4084,8 +4084,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void setupToolDestinations() {
         LinearLayout tools = findViewById(R.id.linear33);
-        addToolDestination(tools, findViewById(R.id.tools_appearance), "Aparência");
-        addToolDestination(tools, findViewById(R.id.tools_privacy), "Privacidade e conteúdo");
+        addToolDestination(tools, findViewById(R.id.tools_appearance), "Aparência",
+            "Escurecer páginas e cores dinâmicas", R.drawable.ms_tune);
+        addToolDestination(tools, findViewById(R.id.tools_privacy), "Privacidade e conteúdo",
+            "Proteção, permissões e dados de navegação", R.drawable.ic_site_info_round);
+        int generalIndex = tools.indexOfChild(findViewById(R.id.button_default_browser)) - 1;
+        tools.addView(createPreferenceRow(R.drawable.ms_add_box, "Atalhos",
+            "Organizar os atalhos da tela inicial", () -> showShortcutMenu(null, false)), generalIndex++);
+        tools.addView(createPreferenceRow(R.drawable.ms_download, "Downloads",
+            "Ver arquivos e informações de armazenamento", this::showDownloadsBottomSheet), generalIndex);
         findViewById(R.id.button_default_browser).setOnClickListener(v -> requestDefaultBrowser());
         updateDefaultBrowserStatus();
     }
@@ -4131,19 +4138,107 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
     }
 
-    private void addToolDestination(LinearLayout parent, LinearLayout contents, String title) {
+    private void addToolDestination(LinearLayout parent, LinearLayout contents, String title,
+                                    String summary, int icon) {
         int index = parent.indexOfChild(contents);
         if (index < 0) return;
         View oldHeading = index > 0 ? parent.getChildAt(index - 1) : null;
         if (oldHeading instanceof TextView) oldHeading.setVisibility(View.GONE);
         contents.setVisibility(View.GONE);
-        MaterialButton button = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        button.setText(title);
-        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        button.setMinHeight(dp(56));
-        button.setStrokeWidth(0);
-        parent.addView(button, index);
-        button.setOnClickListener(v -> openToolDestinationPanel(parent, contents, title));
+        View row = createPreferenceRow(icon, title, summary,
+            () -> openToolDestinationPanel(parent, contents, title));
+        parent.addView(row, index);
+    }
+
+    /** Flat MD3 list item. A null action is informational, never a fake setting. */
+    View createPreferenceRow(int icon, String title, String summary, Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(summary == null ? 56 : 72));
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        if (icon != 0) {
+            ImageView leading = new ImageView(this);
+            leading.setImageResource(icon);
+            leading.setImageTintList(ColorStateList.valueOf(themeColor(
+                com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant)));
+            leading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(24), dp(24));
+            iconParams.setMarginEnd(dp(16));
+            row.addView(leading, iconParams);
+        }
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        TextView headline = new TextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(headline,
+            com.google.android.material.R.style.TextAppearance_Material3_BodyLarge);
+        headline.setText(title);
+        headline.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+        labels.addView(headline, new LinearLayout.LayoutParams(-1, -2));
+        if (summary != null) {
+            TextView supporting = new TextView(this);
+            androidx.core.widget.TextViewCompat.setTextAppearance(supporting,
+                com.google.android.material.R.style.TextAppearance_Material3_BodyMedium);
+            supporting.setText(summary);
+            supporting.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant,
+                R.color.snav_on_surface_variant));
+            labels.addView(supporting, new LinearLayout.LayoutParams(-1, -2));
+        }
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (action != null) {
+            applyMenuRowRipple(row);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> action.run());
+        }
+        return row;
+    }
+
+    void addPreferenceRow(LinearLayout parent, int icon, String title, String summary, Runnable action) {
+        parent.addView(createPreferenceRow(icon, title, summary, action), new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    void addPreferenceHeading(LinearLayout parent, String title) {
+        TextView heading = new TextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(heading,
+            com.google.android.material.R.style.TextAppearance_Material3_TitleSmall);
+        heading.setText(title);
+        heading.setTextColor(themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_accent));
+        heading.setPadding(dp(16), dp(24), dp(16), dp(8));
+        androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
+        parent.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    View createEmptyState(int icon, String title, String summary) {
+        LinearLayout empty = new LinearLayout(this);
+        empty.setOrientation(LinearLayout.VERTICAL);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(dp(24), dp(32), dp(24), dp(32));
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setImageTintList(ColorStateList.valueOf(themeColor(
+            com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant)));
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        empty.addView(image, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView headline = new TextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(headline,
+            com.google.android.material.R.style.TextAppearance_Material3_TitleMedium);
+        headline.setText(title);
+        headline.setGravity(Gravity.CENTER);
+        headline.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.topMargin = dp(16);
+        empty.addView(headline, titleParams);
+        TextView supporting = new TextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(supporting,
+            com.google.android.material.R.style.TextAppearance_Material3_BodyMedium);
+        supporting.setText(summary);
+        supporting.setGravity(Gravity.CENTER);
+        supporting.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant,
+            R.color.snav_on_surface_variant));
+        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(-1, -2);
+        summaryParams.topMargin = dp(8);
+        empty.addView(supporting, summaryParams);
+        return empty;
     }
 
     private void openToolDestinationPanel(LinearLayout parent, LinearLayout contents, String title) {
@@ -4172,7 +4267,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private BrowserPanel activePanel;
 
     /** A normal in-activity destination, preserving the Gecko session beneath it. */
-    private final class BrowserPanel {
+    final class BrowserPanel {
         final LinearLayout frame = new LinearLayout(MainActivity.this);
         final com.google.android.material.appbar.MaterialToolbar toolbar;
         Runnable onDismiss;
@@ -5996,12 +6091,20 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void showDownloadsBottomSheet() {
         final BrowserPanel sheet = new BrowserPanel("Downloads");
+        sheet.toolbar.getMenu().add("Informações de downloads")
+            .setIcon(R.drawable.ic_site_info_round)
+            .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
+        sheet.toolbar.setOnMenuItemClickListener(item -> {
+            showDownloadInformation();
+            return true;
+        });
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22), dp(18), dp(22), dp(24));
+        root.setPadding(0, dp(8), 0, dp(16));
         final TextView progress = new TextView(this);
         progress.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
         progress.setTextSize(14);
+        progress.setPadding(dp(16), dp(8), dp(16), dp(8));
         root.addView(progress, new LinearLayout.LayoutParams(-1, -2));
         final Handler progressHandler = new Handler(Looper.getMainLooper());
         final Runnable[] updateProgress = new Runnable[1];
@@ -6019,6 +6122,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         };
         sheet.setOnDismissListener(dialog -> progressHandler.removeCallbacks(updateProgress[0]));
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
@@ -6034,7 +6138,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 };
                 cursor = getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     projection, null, null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC");
-                if (cursor != null) {
+                if (cursor == null) {
+                    addDownloadReadError(list);
+                } else {
                     int idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);
                     int nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
                     int sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE);
@@ -6048,6 +6154,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
             } catch (Exception error) {
                 logDiagnostic("Falha ao consultar downloads: " + error.getClass().getSimpleName());
+                addDownloadReadError(list);
             } finally {
                 if (cursor != null) cursor.close();
             }
@@ -6061,7 +6168,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 String[] selectionArgs = { "%" + java.io.File.separator + Environment.DIRECTORY_DOWNLOADS + java.io.File.separator + "%" };
                 legacyCursor = getContentResolver().query(filesUri, projection, selection, selectionArgs,
                     MediaStore.MediaColumns.DATE_MODIFIED + " DESC");
-                if (legacyCursor != null) {
+                if (legacyCursor == null) {
+                    addDownloadReadError(list);
+                } else {
                     int idColumn = legacyCursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);
                     int nameColumn = legacyCursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
                     int sizeColumn = legacyCursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE);
@@ -6072,55 +6181,82 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
             } catch (Exception error) {
                 logDiagnostic("Falha ao consultar downloads legados: " + error.getClass().getSimpleName());
+                addDownloadReadError(list);
             } finally {
                 if (legacyCursor != null) legacyCursor.close();
             }
         } else {
-            TextView legacy = new TextView(this);
-            legacy.setText("Para ver downloads, permita o acesso aos arquivos");
-            legacy.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-            legacy.setPadding(0, dp(18), 0, dp(18));
-            legacy.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View view) {
+            addPreferenceRow(list, R.drawable.ms_download, "Acesso aos arquivos",
+                "Toque para permitir a leitura dos downloads neste Android", () -> {
                     sheet.dismiss();
                     requestPermissions(new String[] { android.Manifest.permission.WRITE_EXTERNAL_STORAGE }, 4105);
-                }
-            });
-            list.addView(legacy);
+                });
         }
-        if (list.getChildCount() == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("Nenhum download encontrado");
-            empty.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-            empty.setPadding(0, dp(18), 0, dp(18));
-            list.addView(empty);
-        }
+        if (list.getChildCount() == 0) addDownloadsEmptyState(list);
         sheet.setContentView(root);
         sheet.show();
         updateProgress[0].run();
     }
 
+    private void showDownloadInformation() {
+        BrowserPanel panel = new BrowserPanel("Informações de downloads");
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, 0, 0, dp(24));
+        addPreferenceHeading(content, "Armazenamento");
+        addPreferenceRow(content, R.drawable.ms_download, "Local dos arquivos",
+            "Pasta Downloads do dispositivo. O Snav usa esse local fixo.", null);
+        addPreferenceHeading(content, "Ações disponíveis");
+        addPreferenceRow(content, R.drawable.ms_open_in_browser, "Abrir arquivo",
+            "Toque em um download para abri-lo com um aplicativo compatível.", null);
+        addPreferenceRow(content, R.drawable.ms_delete, "Excluir do dispositivo",
+            "Mantenha um arquivo pressionado. O Snav sempre pede confirmação antes de excluir o arquivo.", null);
+        addPreferenceRow(content, R.drawable.ic_site_info_round, "Sobre esta lista",
+            "Mostra os arquivos acessíveis ao Snav na pasta Downloads, não um histórico separado. A disponibilidade depende da versão e das permissões do Android.", null);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        panel.setContentView(scroll);
+        panel.setBackHandler(() -> { showDownloadsBottomSheet(); return true; });
+        panel.toolbar.setNavigationOnClickListener(v -> showDownloadsBottomSheet());
+        panel.show();
+    }
+
+    private void addDownloadReadError(LinearLayout list) {
+        list.addView(createEmptyState(R.drawable.ic_site_info_round, "Não foi possível ler os downloads",
+            "O Android pode limitar o acesso aos arquivos. Volte e tente novamente."),
+            new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addDownloadsEmptyState(LinearLayout list) {
+        list.addView(createEmptyState(R.drawable.ms_download, "Nenhum arquivo disponível",
+            "Os arquivos baixados e acessíveis ao Snav aparecem aqui."),
+            new LinearLayout.LayoutParams(-1, -1));
+    }
+
     private void addDownloadFileRow(final LinearLayout list, final Uri itemUri, String name, long size) {
-        final TextView item = new TextView(this);
-        item.setText((name == null ? "Arquivo" : name) + "\n"
-            + android.text.format.Formatter.formatShortFileSize(this, size));
-        item.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-        item.setTextSize(14);
-        item.setPadding(dp(8), dp(14), dp(8), dp(14));
-        item.setBackgroundResource(android.R.drawable.list_selector_background);
-        item.setClickable(true);
+        final View item = createPreferenceRow(R.drawable.ms_download,
+            name == null ? "Arquivo" : name,
+            android.text.format.Formatter.formatShortFileSize(this, size), () -> { });
+        item.setContentDescription((name == null ? "Arquivo" : name)
+            + ". " + android.text.format.Formatter.formatShortFileSize(this, size)
+            + ". Toque para abrir ou mantenha pressionado para excluir");
         item.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) {
-                Intent open = new Intent(Intent.ACTION_VIEW);
-                open.setDataAndType(itemUri, getContentResolver().getType(itemUri));
-                open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                try { startActivity(open); }
-                catch (ActivityNotFoundException error) { Toast.makeText(MainActivity.this, "Nenhum aplicativo disponível para abrir este arquivo", Toast.LENGTH_LONG).show(); }
+                try {
+                    Intent open = new Intent(Intent.ACTION_VIEW);
+                    open.setDataAndType(itemUri, getContentResolver().getType(itemUri));
+                    open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(open);
+                } catch (ActivityNotFoundException error) {
+                    Toast.makeText(MainActivity.this, "Nenhum aplicativo disponível para abrir este arquivo", Toast.LENGTH_LONG).show();
+                } catch (SecurityException error) {
+                    showFeedback("O Android não autorizou o acesso a este arquivo", null, null);
+                }
             }
         });
         item.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View view) {
-                new AlertDialog.Builder(MainActivity.this)
+                new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
                     .setTitle("Excluir download?")
                     .setMessage("O arquivo será removido da pasta Downloads")
                     .setNegativeButton("Cancelar", null)
@@ -6131,11 +6267,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                                 if (deleted > 0) {
                                     list.removeView(item);
                                     if (list.getChildCount() == 0) {
-                                        TextView empty = new TextView(MainActivity.this);
-                                        empty.setText("Nenhum download encontrado");
-                                        empty.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-                                        empty.setPadding(0, dp(18), 0, dp(18));
-                                        list.addView(empty);
+                                        addDownloadsEmptyState(list);
                                     }
                                     Toast.makeText(MainActivity.this, "Download excluído", Toast.LENGTH_SHORT).show();
                                 } else Toast.makeText(MainActivity.this, "Não foi possível excluir o arquivo", Toast.LENGTH_LONG).show();

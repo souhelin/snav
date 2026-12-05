@@ -55,6 +55,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private boolean closed;
     private boolean active;
     private boolean installing;
+    private Runnable refreshVisibleManager;
 
     ExtensionManager(Activity owner, GeckoRuntime runtime, GeckoSession browserSession, Consumer<String> openPage) {
         activity = new WeakReference<>(owner);
@@ -117,6 +118,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         registered.clear();
         if (controller.getPromptDelegate() == this) controller.setPromptDelegate(null);
         worker.shutdown();
+        refreshVisibleManager = null;
         activity.clear();
     }
 
@@ -130,20 +132,79 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         if (a != null) Toast.makeText(a, message, Toast.LENGTH_LONG).show();
     }
 
-    AlertDialog show() {
-        final Activity a = owner();
-        if (a == null) return null;
-        final String[] options = {"Instaladas", "Ações das extensões", "Catálogo Mozilla", "Instalar arquivo XPI", "Sobre a compatibilidade"};
-        return new MaterialAlertDialogBuilder(a).setTitle("Extensões")
-            .setItems(options, (dialog, which) -> {
-                if (which == 0) list();
-                else if (which == 1) showActions();
-                else if (which == 2) openPage.accept(MOZILLA_CATALOG_URL);
-                else if (which == 3) pickFile();
-                else new MaterialAlertDialogBuilder(a).setTitle("Compatibilidade")
-                    .setMessage("O GeckoView aceita extensões assinadas pela Mozilla. Algumas funções de extensões, incluindo a integração completa de abas e menus de contexto, ainda não estão disponíveis no Snav. A instalação não garante que a extensão funcione.")
-                    .setPositiveButton("Entendi", null).show();
-            }).setNegativeButton("Fechar", null).show();
+    MainActivity.BrowserPanel show() {
+        final Activity owner = owner();
+        if (!(owner instanceof MainActivity)) return null;
+        final MainActivity a = (MainActivity) owner;
+        final MainActivity.BrowserPanel panel = a.new BrowserPanel("Extensões");
+        android.widget.LinearLayout root = new android.widget.LinearLayout(a);
+        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(a);
+        scroll.setFillViewport(true);
+        android.widget.LinearLayout content = new android.widget.LinearLayout(a);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        scroll.addView(content);
+        root.addView(scroll, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+        a.addPreferenceHeading(content, "Instaladas");
+        final android.widget.LinearLayout installed = new android.widget.LinearLayout(a);
+        installed.setOrientation(android.widget.LinearLayout.VERTICAL);
+        a.addPreferenceRow(installed, R.drawable.ms_extension, "Carregando extensões…", null, null);
+        content.addView(installed);
+        a.addPreferenceHeading(content, "Gerenciar");
+        a.addPreferenceRow(content, R.drawable.ms_extension, "Ações das extensões",
+            "Ver as ações disponíveis para a página atual", this::showActions);
+        a.addPreferenceRow(content, R.drawable.ms_add, "Instalar arquivo XPI",
+            "Selecionar um arquivo e revisar suas permissões", this::pickFile);
+        a.addPreferenceRow(content, R.drawable.ic_site_info_round, "Sobre a compatibilidade",
+            "Conheça os limites das extensões no Snav", this::showCompatibility);
+        com.google.android.material.button.MaterialButton catalog =
+            new com.google.android.material.button.MaterialButton(a);
+        catalog.setText("Catálogo Mozilla");
+        catalog.setAllCaps(false);
+        catalog.setIconResource(R.drawable.ms_open_in_browser);
+        catalog.setMinHeight(dp(a, 48));
+        catalog.setOnClickListener(v -> {
+            panel.dismiss();
+            openPage.accept(MOZILLA_CATALOG_URL);
+        });
+        android.widget.LinearLayout.LayoutParams catalogParams =
+            new android.widget.LinearLayout.LayoutParams(-1, -2);
+        catalogParams.setMargins(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 16));
+        root.addView(catalog, catalogParams);
+        panel.setContentView(root);
+        panel.setOnDismissListener(dialog -> refreshVisibleManager = null);
+        panel.show();
+        refreshVisibleManager = () -> { if (panel.isShowing()) show(); };
+        controller.list().accept(extensions -> {
+            if (closed || a.isFinishing() || a.isDestroyed() || !panel.isShowing()) return;
+            installed.removeAllViews();
+            for (WebExtension extension : extensions) {
+                attachExtension(extension);
+                String description = extension.metaData.description;
+                String status = extension.metaData.enabled ? "Ativada" : "Desativada";
+                a.addPreferenceRow(installed, R.drawable.ms_extension, name(extension),
+                    description == null || description.trim().isEmpty() ? status : status + " · " + description,
+                    () -> details(extension));
+            }
+            if (extensions.isEmpty()) {
+                installed.addView(a.createEmptyState(R.drawable.ms_extension, "Nenhuma extensão instalada",
+                    "Use o catálogo Mozilla ou selecione um arquivo XPI para instalar."));
+            }
+        }, error -> {
+            if (closed || a.isFinishing() || a.isDestroyed() || !panel.isShowing()) return;
+            installed.removeAllViews();
+            a.addPreferenceRow(installed, R.drawable.ms_refresh, "Não foi possível carregar as extensões",
+                "Toque para tentar novamente", () -> show());
+        });
+        return panel;
+    }
+
+    private void showCompatibility() {
+        Activity a = owner();
+        if (a == null) return;
+        new MaterialAlertDialogBuilder(a).setTitle("Compatibilidade")
+            .setMessage("O GeckoView aceita extensões assinadas pela Mozilla. Algumas funções de extensões, incluindo a integração completa de abas e menus de contexto, ainda não estão disponíveis no Snav. A instalação não garante que a extensão funcione.")
+            .setPositiveButton("Entendi", null).show();
     }
 
     void installFromPage(String address) {
@@ -278,6 +339,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                     if (a != null) a.getSharedPreferences("snav_extension_origins", Activity.MODE_PRIVATE)
                         .edit().putString(extension.id, origin).apply();
                     notifyUser("Extensão instalada");
+                    if (refreshVisibleManager != null) refreshVisibleManager.run();
                 },
                 error -> { file.delete(); failed("Não foi possível instalar. Verifique a assinatura e a compatibilidade da extensão."); });
         } catch (RuntimeException error) {
@@ -289,25 +351,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private static int dp(Activity a, int value) { return Math.round(value * a.getResources().getDisplayMetrics().density); }
 
     private void list() {
-        final Activity a = owner();
-        if (a == null) return;
-        notifyUser("Carregando extensões…");
-        controller.list().accept(extensions -> {
-            if (owner() == null) return;
-            for (WebExtension extension : extensions) attachExtension(extension);
-            if (extensions.isEmpty()) {
-                new MaterialAlertDialogBuilder(a).setTitle("Extensões instaladas").setMessage("Nenhuma extensão instalada")
-                    .setPositiveButton("Fechar", null).show(); return;
-            }
-            String[] names = new String[extensions.size()];
-            for (int i = 0; i < names.length; i++) {
-                WebExtension ext = extensions.get(i);
-                names[i] = name(ext) + " · " + (ext.metaData.enabled ? "Ativada" : "Desativada");
-            }
-            new MaterialAlertDialogBuilder(a).setTitle("Extensões instaladas").setItems(names,
-                (dialog, which) -> details(extensions.get(which)))
-                .setNegativeButton("Fechar", null).show();
-        }, error -> notifyUser("Não foi possível carregar as extensões"));
+        show();
     }
 
     private void details(final WebExtension extension) {
@@ -573,6 +617,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 controller.update(extension).accept(updated -> {
                     if (updated != null && !closed) attachExtension(updated);
                     notifyUser(updated == null ? "Nenhuma atualização disponível" : "Extensão atualizada");
+                    if (refreshVisibleManager != null) refreshVisibleManager.run();
                 }, error -> notifyUser("Não foi possível atualizar a extensão"));
             }).show();
     }
