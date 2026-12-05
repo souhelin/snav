@@ -2,7 +2,7 @@
 ## Regras obrigatórias de desenvolvimento, arquitetura, identidade visual e desempenho
 
 **Projeto:** Snav Browser  
-**Repositório oficial:** https://github.com/souhelin/Snav-Browser  
+**Repositório oficial:** https://github.com/souhelin/snav  
 **Plataforma:** Android  
 **Idioma principal:** Português (Brasil)
 
