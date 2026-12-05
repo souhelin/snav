@@ -424,7 +424,7 @@ final class GeckoPromptController implements PromptDelegate {
             return GeckoResult.fromValue(prompt.dismiss());
         Pending request = begin(prompt);
         String media = GeckoFilePicker.mediaType(prompt);
-        boolean camera = "image/*".equals(media) || "video/*".equals(media);
+        boolean camera = media != null;
         if (camera && prompt.capture != FilePrompt.Capture.NONE) {
             launchFilePicker(request, prompt, GeckoFilePicker.Source.CAMERA);
         } else if (media != null) {

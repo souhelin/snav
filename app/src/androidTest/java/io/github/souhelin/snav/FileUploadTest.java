@@ -74,6 +74,10 @@ public class FileUploadTest {
         assertTrue(many.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false));
         assertArrayEquals(new String[] {"image/*", "video/*"}, many.getStringArrayExtra(Intent.EXTRA_MIME_TYPES));
         assertNull(GeckoFilePicker.mediaType(new Prompt(FilePrompt.Type.SINGLE, FilePrompt.Capture.NONE, "application/pdf")));
+        assertEquals("image_and_video", GeckoFilePicker.mediaType(new Prompt(FilePrompt.Type.SINGLE, FilePrompt.Capture.NONE)));
+        Prompt imageAndPdf = new Prompt(FilePrompt.Type.SINGLE, FilePrompt.Capture.NONE, "image/*", "application/pdf");
+        assertEquals("image/*", GeckoFilePicker.mediaType(imageAndPdf));
+        assertEquals("*/*", GeckoFilePicker.pickerIntent(imageAndPdf, GeckoFilePicker.Source.FILES).getType());
     }
 
     @Test public void galleryContentWithoutDataColumnIsCopiedAndDeliveredToGecko() throws Exception {

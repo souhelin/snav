@@ -63,13 +63,21 @@ final class GeckoFilePicker {
 
     static String mediaType(FilePrompt prompt) {
         String[] types = mimeTypes(prompt);
-        if (types.length == 0) return null;
-        boolean images = true, videos = true, visual = true;
+        if (types.length == 0) return "image_and_video";
+        boolean images = false, videos = false;
         for (String type : types) {
-            images &= type.startsWith("image/"); videos &= type.startsWith("video/");
-            visual &= type.startsWith("image/") || type.startsWith("video/");
+            images |= type.startsWith("image/") || "*/*".equals(type);
+            videos |= type.startsWith("video/") || "*/*".equals(type);
         }
-        return images ? "image/*" : videos ? "video/*" : visual ? "image_and_video" : null;
+        return images && videos ? "image_and_video" : images ? "image/*" : videos ? "video/*" : null;
+    }
+
+    private static String commonType(String[] types) {
+        if (types.length == 0) return "*/*";
+        if (types.length == 1) return types[0];
+        String major = types[0].substring(0, types[0].indexOf('/'));
+        for (String type : types) if (!type.startsWith(major + "/")) return "*/*";
+        return major + "/*";
     }
 
     static Intent pickerIntent(FilePrompt prompt, Source source) {
@@ -85,10 +93,17 @@ final class GeckoFilePicker {
         Intent picker = new Intent(source == Source.GALLERY ? Intent.ACTION_GET_CONTENT : Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, prompt.type == FilePrompt.Type.MULTIPLE);
-        String common = types.length == 1 ? types[0]
-            : media != null && !"image_and_video".equals(media) ? media : "*/*";
+        String common = source == Source.GALLERY && media != null && !"image_and_video".equals(media)
+            ? types.length == 1 && (types[0].startsWith("image/") || types[0].startsWith("video/")) ? types[0] : media
+            : commonType(types);
         picker.setType(common);
-        if (types.length > 1) picker.putExtra(Intent.EXTRA_MIME_TYPES, types);
+        if (source == Source.GALLERY && "image_and_video".equals(media)) {
+            picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
+        } else if (types.length > 1) {
+            ArrayList<String> filtered = new ArrayList<>();
+            for (String type : types) if (source != Source.GALLERY || type.startsWith("image/") || type.startsWith("video/")) filtered.add(type);
+            if (!filtered.isEmpty()) picker.putExtra(Intent.EXTRA_MIME_TYPES, filtered.toArray(new String[0]));
+        }
         return picker;
     }
 
@@ -117,11 +132,12 @@ final class GeckoFilePicker {
                     .setType("image_and_video".equals(mediaType(prompt)) ? "*/*" : mediaType(prompt))
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, prompt.type == FilePrompt.Type.MULTIPLE)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                fallback.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes(prompt));
+                if ("image_and_video".equals(mediaType(prompt)))
+                    fallback.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
                 try { activity.startActivityForResult(fallback, resultCode); }
-                catch (RuntimeException failure) { complete(null); }
-            } else complete(null);
-        } catch (SecurityException error) { complete(null); }
+                catch (RuntimeException failure) { fail(); }
+            } else fail();
+        } catch (SecurityException error) { fail(); }
     }
 
     private void launchCamera() {
@@ -139,7 +155,14 @@ final class GeckoFilePicker {
             if (video) camera.putExtra(MediaStore.EXTRA_SIZE_LIMIT, MAX_BYTES);
             if (prompt.capture == FilePrompt.Capture.USER) camera.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
             activity.startActivityForResult(camera, resultCode);
-        } catch (IOException | RuntimeException error) { complete(null); }
+        } catch (IOException | RuntimeException error) { fail(); }
+    }
+
+    private void fail() {
+        if (!closed && current != null && current.getAsBoolean()) SnavSnackbar.show(activity,
+            "Não foi possível abrir o seletor ou a câmera. Verifique os aplicativos e permissões do Android.",
+            com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+        complete(null);
     }
 
     boolean onPermissionResult(int code) {
