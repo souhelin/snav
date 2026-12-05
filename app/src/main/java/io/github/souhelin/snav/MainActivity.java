@@ -1378,7 +1378,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         outState.putInt("snav_visible_screen", isPrivateTab() ? 1 : tela3.getVisibility() == View.VISIBLE ? 3 : tela2.getVisibility() == View.VISIBLE ? 2 : 1);
         outState.putBoolean("snav_tools_from_browser", !isPrivateTab() && toolsOpenedFromBrowser);
         if (geckoEngine != null) {
-            captureActiveTabState();
+            geckoEngine.flushSessionState();
             if (!isPrivateTab()) {
                 GeckoSession.SessionState state = geckoEngine.getSessionState();
                 String uri = geckoEngine.getCurrentUri();
@@ -2848,11 +2848,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private java.util.function.BooleanSupplier contextValidity(GeckoSession source) {
-        final long epoch = translationDocumentEpoch;
+        final long epoch = permissionDocumentEpoch;
         final String document = geckoEngine == null ? null : geckoEngine.getCurrentUri();
         return () -> !isFinishing() && !isDestroyed() && activityResumed && geckoEngine != null
             && geckoEngine.ownsSession(source) && geckoEngine.getSession() == source
-            && epoch == translationDocumentEpoch && java.util.Objects.equals(document, geckoEngine.getCurrentUri())
+            && epoch == permissionDocumentEpoch && java.util.Objects.equals(document, geckoEngine.getCurrentUri())
             && hasPageForActions();
     }
 
@@ -2942,21 +2942,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                             contextImageBusy = false;
                             if (!valid.getAsBoolean()) { if (ready != null) ready.delete(); return; }
                             if (ready == null) { showFeedback("Não foi possível obter a imagem. Verifique o acesso e o espaço disponível (limite de 20 MB).", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); return; }
-                            try {
-                                Uri content = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", ready);
-                                if (copy) {
-                                    ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                                    if (clipboard == null) throw new IllegalStateException("Área de transferência indisponível");
-                                    clipboard.setPrimaryClip(ClipData.newUri(getContentResolver(), "Imagem", content));
-                                    showFeedback("Imagem copiada", null, null);
-                                } else {
-                                    Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, content)
-                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                    send.setClipData(ClipData.newRawUri("Imagem", content));
-                                    startActivity(Intent.createChooser(send, "Compartilhar imagem"));
-                                }
-                                if (privateMode) privateImageExports.add(ready);
-                            } catch (RuntimeException error) { ready.delete(); showFeedback("Não foi possível copiar ou compartilhar a imagem", null, null); }
+                            deliverContextImage(ready, mime, copy, privateMode);
                         });
                     });
                 } catch (java.util.concurrent.RejectedExecutionException error) { contextImageBusy = false; closeResponseBody(response); }
@@ -2965,6 +2951,26 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 if (valid.getAsBoolean()) showFeedback("Não foi possível acessar a imagem", null, null);
             });
         } catch (RuntimeException error) { contextImageBusy = false; showFeedback("Não foi possível acessar a imagem", null, null); }
+    }
+
+    /** Called on the UI thread only after the request's source document was revalidated. */
+    private void deliverContextImage(File ready, String mime, boolean copy, boolean privateMode) {
+        if (isFinishing() || isDestroyed()) { ready.delete(); return; }
+        try {
+            Uri content = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", ready);
+            if (copy) {
+                ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard == null) throw new IllegalStateException("Área de transferência indisponível");
+                clipboard.setPrimaryClip(ClipData.newUri(getContentResolver(), "Imagem", content));
+                showFeedback("Imagem copiada", null, null);
+            } else {
+                Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, content)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri("Imagem", content));
+                startActivity(Intent.createChooser(send, "Compartilhar imagem"));
+            }
+            if (privateMode) privateImageExports.add(ready);
+        } catch (RuntimeException error) { ready.delete(); showFeedback("Não foi possível copiar ou compartilhar a imagem", null, null); }
     }
 
     private void installSelectionActions(GeckoSession targetSession) {
@@ -8066,7 +8072,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoEngine = new GeckoEngineController(this, geckoView,
             new GeckoEngineController.Listener() {
                 @Override public void onDocumentStarted(GeckoSession source, String uri) {
-                    dismissWebContextMenu();
+                    if (geckoEngine != null && source == geckoEngine.getSession()) dismissWebContextMenu();
                     translationDocumentEpoch++;
                     if (translationOffers != null) translationOffers.navigationStarted(source, uri);
                 }
@@ -8247,6 +8253,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     }
                 }
                 @Override public void onContentProcessCrashed() {
+                    dismissWebContextMenu();
                     logDiagnostic("Processo de conteúdo Gecko interrompido");
                     showContentRecovery();
                 }

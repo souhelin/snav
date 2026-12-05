@@ -74,8 +74,9 @@ destino precisam aceitar URIs de imagem da área de transferência/compartilhame
 
 Testes adicionados: endpoints/codificação/fallback (JVM); composição de ações por
 hit-test, callback privado real, Bundle/prefs sem aba privada, flag de janela,
-persistência do buscador, overlay fechado e FileProvider com bytes reais/limpeza
-em erro (instrumentação). Callbacks de contexto são injetados em teste, não um
+persistência e confirmação/cancelamento do buscador, overlay fechado, cópia pelo
+clipboard real, FileProvider com bytes reais/limpeza em erro e composição do menu
+de seleção nativa com proteção de senha (instrumentação). Callbacks de contexto são injetados em teste, não um
 gesto físico de longa pressão. Seleção/TalkBack, IMEs/OEMs, ambos os temas com
 fonte grande, permissionamento Android 26–28 e aplicativos receptores de imagem
 precisam também de validação manual. Resultados de execução devem ser informados

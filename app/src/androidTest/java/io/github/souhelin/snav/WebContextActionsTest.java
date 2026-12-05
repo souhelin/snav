@@ -121,6 +121,57 @@ public class WebContextActionsTest {
             scenario.onActivity(a -> assertEquals(SearchEngine.BING.searchUrl("persistido"), invoke(a, "buildSearchUrl", new Class<?>[]{String.class}, "persistido")));
         }
     }
+    @SuppressWarnings("unchecked")
+    private static AlertDialog lastDialog(MainActivity activity) {
+        try {
+            Field f = SnavSnackbar.class.getDeclaredField("DIALOGS"); f.setAccessible(true);
+            Map<android.app.Activity, List<java.lang.ref.WeakReference<android.app.Dialog>>> dialogs =
+                (Map<android.app.Activity, List<java.lang.ref.WeakReference<android.app.Dialog>>>) f.get(null);
+            List<java.lang.ref.WeakReference<android.app.Dialog>> list = dialogs.get(activity);
+            return (AlertDialog) list.get(list.size() - 1).get();
+        } catch (Exception error) { throw new AssertionError(error); }
+    }
+    @Test public void engineDialogCancelAndSaveAreRealAndUpdateSummary() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(a -> {
+                invoke(a, "chooseSearchEngine", new Class<?>[0]);
+                AlertDialog dialog = lastDialog(a);
+                assertEquals(4, dialog.getListView().getAdapter().getCount());
+                dialog.getListView().performItemClick(null, 1, 1);
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+                assertEquals("google", prefs.getString(SearchEngine.PREFERENCE, "google"));
+                invoke(a, "chooseSearchEngine", new Class<?>[0]);
+                dialog = lastDialog(a);
+                dialog.getListView().performItemClick(null, 1, 1);
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                assertEquals("brave", prefs.getString(SearchEngine.PREFERENCE, "google"));
+                assertEquals("Mecanismo padrão: Brave Search", ((android.widget.TextView) field(a, "searchEngineSummary")).getText().toString());
+                assertEquals(SearchEngine.BRAVE.searchUrl("teste"), invoke(a, "buildSearchUrl", new Class<?>[]{String.class}, "teste"));
+            });
+        }
+    }
+    @Test public void copiedImageUsesSystemClipboardNotPlainText() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        byte[] png = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jY4kAAAAASUVORK5CYII=", 0);
+        File file = ContextImageStore.stage(context.getCacheDir(), new ByteArrayInputStream(png), "image/png", false);
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(a -> {
+                ClipboardManager clipboard = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipData previous = clipboard.getPrimaryClip();
+                try {
+                    invoke(a, "deliverContextImage", new Class<?>[]{File.class, String.class, boolean.class, boolean.class}, file, "image/png", true, false);
+                    ClipData copied = clipboard.getPrimaryClip();
+                    assertNotNull(copied); assertNull(copied.getItemAt(0).getText());
+                    assertEquals("content", copied.getItemAt(0).getUri().getScheme());
+                    assertTrue(copied.getDescription().hasMimeType("image/png"));
+                } finally {
+                    if (previous != null) clipboard.setPrimaryClip(previous);
+                    else clipboard.setPrimaryClip(ClipData.newPlainText("", ""));
+                }
+            });
+        } finally { file.delete(); }
+    }
     @Test public void searchOverlayCannotLeaveDimLayerAfterImmediateClose() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(a -> {
@@ -136,6 +187,55 @@ public class WebContextActionsTest {
                 int[] attrs = {com.google.android.material.R.attr.scrimBackground};
                 android.content.res.TypedArray colors = search.getContext().obtainStyledAttributes(attrs);
                 assertEquals(android.graphics.Color.TRANSPARENT, colors.getColor(0, -1)); colors.recycle();
+            });
+        }
+    }
+    private static final class Selected extends GeckoSession.SelectionActionDelegate.Selection {
+        final List<String> executed = new ArrayList<>();
+        Selected(String text, int flags) {
+            super();
+            try {
+                Field content = GeckoSession.SelectionActionDelegate.Selection.class.getDeclaredField("text");
+                content.setAccessible(true); content.set(this, text);
+                Field bits = GeckoSession.SelectionActionDelegate.Selection.class.getDeclaredField("flags");
+                bits.setAccessible(true); bits.setInt(this, flags);
+            } catch (Exception error) { throw new AssertionError(error); }
+            availableActions.add(GeckoSession.SelectionActionDelegate.ACTION_COPY);
+            availableActions.add(GeckoSession.SelectionActionDelegate.ACTION_SELECT_ALL);
+            availableActions.add(GeckoSession.SelectionActionDelegate.ACTION_HIDE);
+        }
+        @Override public void execute(String action) { executed.add(action); }
+    }
+    @Test public void nativeTextSelectionKeepsCopySelectAllAndGuardsPasswordSharing() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(a -> {
+                GeckoEngineController engine = (GeckoEngineController) field(a, "geckoEngine");
+                GeckoSession session = engine.getSession();
+                invoke(a, "showScreen", new Class<?>[]{int.class}, 2);
+                session.getNavigationDelegate().onLocationChange(session, "https://example.test/", Collections.emptyList(), false);
+                ((View) field(a, "vazio")).setVisibility(View.GONE);
+                invoke(a, "finishPageProgress", new Class<?>[0]);
+                org.mozilla.geckoview.BasicSelectionActionDelegate delegate =
+                    (org.mozilla.geckoview.BasicSelectionActionDelegate) session.getSelectionActionDelegate();
+                Selected selection = new Selected("texto selecionado", 0);
+                delegate.onShowActionRequest(session, selection);
+                androidx.appcompat.view.menu.MenuBuilder menu = new androidx.appcompat.view.menu.MenuBuilder(a);
+                delegate.onPrepareActionMode(null, menu);
+                assertNotNull(menu.findItem(0x534e42)); // sharing supplied by Snav
+                assertNotNull(menu.findItem(0x534e41)); // search supplied by Snav
+                android.view.MenuItem copy = null;
+                for (int n = 0; n < menu.size(); n++)
+                    if (a.getString(android.R.string.copy).contentEquals(menu.getItem(n).getTitle())) copy = menu.getItem(n);
+                assertNotNull("Copy remains Gecko's native command", copy);
+                delegate.onActionItemClicked(null, copy);
+                assertTrue(selection.executed.contains(GeckoSession.SelectionActionDelegate.ACTION_COPY));
+                delegate.onHideAction(session, GeckoSession.SelectionActionDelegate.HIDE_REASON_NO_SELECTION);
+                Selected password = new Selected("sensitive", GeckoSession.SelectionActionDelegate.FLAG_IS_PASSWORD);
+                delegate.onShowActionRequest(session, password);
+                menu.clear(); delegate.onPrepareActionMode(null, menu);
+                assertNull(menu.findItem(0x534e42)); assertNull(menu.findItem(0x534e41));
+                assertFalse(delegate.areExternalActionsEnabled());
+                delegate.onHideAction(session, GeckoSession.SelectionActionDelegate.HIDE_REASON_NO_SELECTION);
             });
         }
     }
