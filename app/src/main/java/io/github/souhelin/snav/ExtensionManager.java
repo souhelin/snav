@@ -644,15 +644,14 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         sheet.getBehavior().setSkipCollapsed(true);
         if (sheet.getWindow() != null) sheet.getWindow().setSoftInputMode(
             android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        sheet.setOnShowListener(dialog -> {
-            android.view.View surface = sheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
-            if (surface != null) {
-                ViewGroup.LayoutParams params = surface.getLayoutParams();
-                params.height = ViewGroup.LayoutParams.MATCH_PARENT;
-                surface.setLayoutParams(params);
-            }
-            sheet.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
-        });
+        android.view.View surface = sheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (surface != null) {
+            ViewGroup.LayoutParams params = surface.getLayoutParams();
+            params.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            surface.setLayoutParams(params);
+        }
+        // Configure before the first layout instead of animating from a collapsed, clipped viewport.
+        sheet.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
         return sheet;
     }
 
