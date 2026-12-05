@@ -690,7 +690,7 @@ public class BrowserChromeRegressionTest {
 
                     privacyPill.performClick();
                     assertEquals(2, host.getChildCount());
-                    assertNotNull(findVisibleText(host.getChildAt(1), "Privacidade e conteúdo"));
+                    assertNotNull(findVisibleText(host.getChildAt(1), "Privacidade"));
                     assertNotNull(findVisibleText(host.getChildAt(1), "Proteção contra rastreamento"));
                     activity.onBackPressed();
                     assertEquals(1, host.getChildCount());

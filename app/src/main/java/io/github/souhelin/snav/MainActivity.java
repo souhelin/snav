@@ -155,7 +155,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private TextView text2;
 	private ScrollView vscroll1;
 	private LinearLayout linear33;
-	private LinearLayout linear_tela3_base;
+    private final java.util.LinkedHashMap<String, LinearLayout> settingsCategories = new java.util.LinkedHashMap<>();
 
 	private LinearLayout linear_escurecer;
 	private LinearLayout linear_JavaScript;
@@ -431,7 +431,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		text2 = findViewById(R.id.text2);
 		vscroll1 = findViewById(R.id.vscroll1);
 		linear33 = findViewById(R.id.linear33);
-		linear_tela3_base = findViewById(R.id.linear_tela3_base);
+
 
 		linear_escurecer = findViewById(R.id.linear_escurecer);
 		linear_JavaScript = findViewById(R.id.linear_JavaScript);
@@ -457,9 +457,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		updateAddressBarDisplay(null);
 		updateHomePrivacyPill();
 
-        findViewById(R.id.button_tools_back).setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View view) { returnFromTools(); }
-        });
+        ((com.google.android.material.appbar.MaterialToolbar) findViewById(R.id.settings_toolbar))
+            .setNavigationOnClickListener(view -> returnFromTools());
         View searchBackButton = findViewById(R.id.button_search_back);
         if (searchBackButton != null) {
             searchBackButton.setOnClickListener(view -> closeSearchScreen(true));
@@ -604,10 +603,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				final boolean _isChecked = _param2;
 				if (_isChecked) {
 					Dados.edit().putString("brilho", "ativado").apply();
-					geckoView.setAlpha(0.5f);
+					applyPageDimming(true);
 				} else {
 					Dados.edit().putString("brilho", "desativado").apply();
-					geckoView.setAlpha(1f);
+					applyPageDimming(false);
 				}
 			}
 		});
@@ -1296,7 +1295,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void addDiagnosticMenuAction() {
         if (linear33 == null) return;
-        LinearLayout diagnostics = addSettingsGroup(linear33, "Diagnóstico", "settings_diagnostics");
+        LinearLayout diagnostics = settingsCategories.get("Avançado");
+        if (diagnostics == null) return;
+        addPreferenceHeading(diagnostics, "Diagnóstico");
         View action = createPreferenceRow(R.drawable.ms_content_copy, "Copiar diagnóstico",
             "Copiar o relatório do Snav", this::copyDiagnosticReport);
         action.setContentDescription("Copiar relatório de diagnóstico do Snav");
@@ -2186,8 +2187,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (screen == 1) refreshHomeShortcuts();
     }
 
+    private void applyPageDimming(boolean dimmed) {
+        if (geckoView != null) geckoView.setAlpha(1f);
+        View overlay = findViewById(R.id.page_dimming_overlay);
+        if (overlay != null) overlay.setVisibility(dimmed ? View.VISIBLE : View.GONE);
+    }
+
     private boolean hasUsablePage() {
         return geckoEngine != null && isSecureOrigin(geckoEngine.getCurrentUri())
+            && !geckoEngine.needsContentRecovery(geckoEngine.getSession())
             && !pageLoading && vazio.getVisibility() != View.VISIBLE
             && (pageErrorView == null || pageErrorView.getVisibility() != View.VISIBLE);
     }
@@ -2378,6 +2386,24 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         showScreen(toolsOpenedFromBrowser ? 2 : 1);
     }
 
+    private void showContentRecovery() {
+        clearTransientPermissionConsent();
+        exitReaderMode();
+        finishPageProgress();
+        currentPageReaderable = false;
+        detectedPageLanguage = null;
+        readerCheckId++;
+        failedPageUrl = geckoEngine == null ? null : geckoEngine.getRecoveryUri();
+        if (vazio != null) vazio.setVisibility(View.GONE);
+        if (pageErrorView != null) {
+            TextView message = pageErrorView.findViewWithTag("page_error_message");
+            if (message != null) message.setText("A página foi interrompida pelo sistema ou pelo motor de navegação. Toque em Tentar novamente para reabri-la.");
+            pageErrorView.setVisibility(View.VISIBLE);
+            pageErrorView.bringToFront();
+        }
+        updateTopBar();
+    }
+
     private void setupPageErrorView() {
         LinearLayout error = new LinearLayout(this);
         error.setOrientation(LinearLayout.VERTICAL);
@@ -2385,6 +2411,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         error.setPadding(dp(24), dp(24), dp(24), dp(24));
         error.setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface));
         TextView message = new TextView(this);
+        message.setTag("page_error_message");
         message.setText("Não foi possível carregar a página. Verifique a conexão e tente novamente.");
         message.setGravity(Gravity.CENTER);
         message.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
@@ -3202,7 +3229,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         LinearLayout tools = findViewById(R.id.linear33);
         LinearLayout privacy = findViewById(R.id.tools_privacy);
         if (tools == null || privacy == null) return;
-        openToolDestinationPanel(tools, privacy, "Privacidade e conteúdo");
+        openToolDestinationPanel(tools, privacy, "Privacidade");
     }
 
     private void dismissHomeSearchKeyboard() {
@@ -3346,6 +3373,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         updateTabCounter();
         persistBrowserTabs();
         showScreen(isBlank ? 1 : 2);
+        if (!isBlank && geckoEngine.needsContentRecovery(target.geckoSession)) showContentRecovery();
         if (!isBlank && !pageLoading && !currentPageReaderable) {
             scheduleReaderabilityCheck();
         }
@@ -4114,9 +4142,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         List<SettingsSearchController.Entry> entries = new ArrayList<>();
         LinearLayout parent = findViewById(R.id.linear33);
         if (parent == null || isFinishing() || isDestroyed()) return entries;
-        for (String[] destination : new String[][] {{"Aparência", "appearance"}, {"Privacidade e conteúdo", "privacy"}}) {
-            LinearLayout contents = findViewById("appearance".equals(destination[1]) ? R.id.tools_appearance : R.id.tools_privacy);
-            String title = destination[0];
+        for (java.util.Map.Entry<String, LinearLayout> destination : settingsCategories.entrySet()) {
+            LinearLayout contents = destination.getValue();
+            String title = destination.getKey();
             entries.add(new SettingsSearchController.Entry(title, "Configurações", "",
                 () -> openToolDestinationPanel(parent, contents, title)));
             collectSettingsSearchEntries(contents, title, "", entries, target -> {
@@ -4133,7 +4161,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void collectSettingsSearchEntries(View view, String section, String context,
             List<SettingsSearchController.Entry> entries, java.util.function.Consumer<View> navigate, boolean root) {
         if (view == null || (!root && view.getVisibility() != View.VISIBLE)) return;
-        if (view.getId() == R.id.linear_tela3_base) return;
+        if (view.getId() == R.id.settings_toolbar) return;
         if (view.isEnabled() && (view.hasOnClickListeners() || view instanceof android.widget.CompoundButton)) {
             ArrayList<String> labels = new ArrayList<>();
             collectSettingLabels(view, labels);
@@ -4204,40 +4232,84 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void setupToolDestinations() {
         LinearLayout tools = findViewById(R.id.linear33);
-        LinearLayout preferences = addSettingsGroup(tools, "Preferências", "settings_preferences");
-        addToolDestination(tools, findViewById(R.id.tools_appearance), "Aparência",
-            "Escurecer páginas e cores dinâmicas", R.drawable.ms_palette, preferences);
-        addMenuCardDivider(preferences, themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline));
-        addToolDestination(tools, findViewById(R.id.tools_privacy), "Privacidade e conteúdo",
-            "Proteção, permissões e dados de navegação", R.drawable.ms_shield, preferences);
-        LinearLayout navigation = addSettingsGroup(tools, "Navegação", "settings_navigation");
-        addPreferenceRow(navigation, R.drawable.ms_download, "Downloads",
-            "Ver arquivos e informações de armazenamento", this::showDownloadsBottomSheet);
-        addMenuCardDivider(navigation, themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.snav_outline));
+        LinearLayout appearance = findViewById(R.id.tools_appearance);
+        LinearLayout privacy = findViewById(R.id.tools_privacy);
         View defaultBrowser = findViewById(R.id.button_default_browser);
-        hideSettingHeading(tools, defaultBrowser);
-        tools.removeView(defaultBrowser);
-        navigation.addView(defaultBrowser);
-        View status = findViewById(R.id.default_browser_status);
-        tools.removeView(status);
-        navigation.addView(status);
-        LinearLayout extensions = addSettingsGroup(tools, "Complementos", "settings_extensions");
-        View extensionsButton = findViewById(R.id.button_extensions);
-        hideSettingHeading(tools, extensionsButton);
-        tools.removeView(extensionsButton);
-        extensions.addView(extensionsButton);
+        View defaultStatus = findViewById(R.id.default_browser_status);
+        View extensions = findViewById(R.id.button_extensions);
+        for (View retained : new View[]{appearance, privacy, defaultBrowser, defaultStatus, extensions})
+            ((android.view.ViewGroup) retained.getParent()).removeView(retained);
+        tools.removeAllViews();
+
+        LinearLayout general = addSettingsCategory(tools, "Geral", "Navegador padrão e página inicial", R.drawable.ms_home, null);
+        general.addView(defaultBrowser); general.addView(defaultStatus);
+        addPreferenceRow(general, R.drawable.ms_home, "Página inicial", "A tela inicial do Snav reúne pesquisa e atalhos. Configure os atalhos na própria tela inicial.", null);
+        addSettingsCategory(tools, "Aparência", "Escurecimento e cores do dispositivo", R.drawable.ms_palette, appearance);
+        addPreferenceRow(tools, R.drawable.ms_search, "Pesquisa", "Google · mecanismo de pesquisa fixo nesta versão.", null);
+        addSettingsCategory(tools, "Privacidade", "Rastreamento, cookies e dados de navegação", R.drawable.ms_visibility_off, privacy);
+        addPreferenceRow(privacy, R.drawable.ms_web, "Cookies", "Cookies próprios são permitidos; o Gecko isola cookies de outros sites para reduzir rastreamento.", null);
+        LinearLayout security = addSettingsCategory(tools, "Segurança", "Proteções e permissões de sites", R.drawable.ms_shield, null);
+        addPreferenceRow(security, R.drawable.ms_shield, "Conexões HTTPS", "Conexões HTTP e certificados inválidos não podem ser ignorados.", null);
+        LinearLayout permissions = (LinearLayout) privacy.findViewWithTag("snav_permissions");
+        privacy.removeView(permissions);
+        security.addView(permissions);
+        tools.addView(createNavigationPreferenceRow(R.drawable.ms_download, "Downloads", "Gerenciar arquivos baixados e armazenamento", this::showDownloadsBottomSheet), new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout notifications = addSettingsCategory(tools, "Notificações", "Solicitações de notificações dos sites", R.drawable.ms_notifications, null);
+        // Move the existing, persisted gate. It does not grant site or Android consent.
+        for (int i = permissions.getChildCount() - 1; i >= 0; i--) {
+            View child = permissions.getChildAt(i);
+            if ("allow_site_notifications".equals(child.getTag())) {
+                permissions.removeView(child); notifications.addView(child);
+            }
+        }
+        addPreferenceRow(notifications, R.drawable.ms_info, "Consentimento por site", "Ativar solicitações não concede notificações automaticamente. Cada site ainda exige confirmação e permissão do Android.", null);
+        LinearLayout advanced = addSettingsCategory(tools, "Avançado", "JavaScript, extensões e diagnóstico", R.drawable.ms_build, null);
+        View javascript = privacy.findViewById(R.id.linear_JavaScript);
+        privacy.removeView(javascript); advanced.addView(javascript);
+        advanced.addView(extensions);
+        LinearLayout about = addSettingsCategory(tools, "Sobre o Snav", "Versão, informações e créditos", R.drawable.ms_info, null);
+        String version;
+        try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException error) { version = "Indisponível"; }
+        addPreferenceRow(about, R.drawable.ms_info, "Snav Browser", "Versão " + version, null);
+        addPreferenceRow(about, R.drawable.ms_web, "GeckoView", "Motor de navegação da Mozilla · licenças dos componentes em seus respectivos projetos.", null);
+        addPreferenceRow(about, R.drawable.ms_palette, "Material Components e Material Symbols", "Componentes e ícones do Google · Apache License 2.0.", null);
         defaultBrowser.setOnClickListener(v -> requestDefaultBrowser());
         updateDefaultBrowserStatus();
+        normalizeSettingsControls(appearance);
+        normalizeSettingsControls(privacy);
+        normalizeSettingsControls(security);
+        normalizeSettingsControls(notifications);
+        normalizeSettingsControls(advanced);
     }
 
-    private LinearLayout addSettingsGroup(LinearLayout parent, String title, String tag) {
-        addPreferenceHeading(parent, title);
-        int surface = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
-        int variant = themeColor(com.google.android.material.R.attr.colorSurfaceVariant, R.color.snav_outline);
-        LinearLayout group = addMenuGroupCard(parent,
-            androidx.core.graphics.ColorUtils.blendARGB(surface, variant, 0.35f), 0);
-        group.setTag(tag);
-        return group;
+    private LinearLayout addSettingsCategory(LinearLayout tools, String title, String summary, int icon, LinearLayout contents) {
+        if (contents == null) {
+            contents = new LinearLayout(this);
+            contents.setOrientation(LinearLayout.VERTICAL);
+        }
+        contents.setVisibility(View.GONE);
+        tools.addView(contents, new LinearLayout.LayoutParams(-1, -2));
+        settingsCategories.put(title, contents);
+        addToolDestination(tools, contents, title, summary, icon, tools);
+        return contents;
+    }
+
+    private void normalizeSettingsControls(View view) {
+        android.view.ViewGroup.LayoutParams params = view.getLayoutParams();
+        if (params != null && params.height > 0 && view instanceof android.view.ViewGroup) {
+            params.height = -2; view.setLayoutParams(params);
+        }
+        if (view instanceof MaterialSwitch) {
+            MaterialSwitch toggle = (MaterialSwitch) view;
+            toggle.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge);
+            toggle.setMinHeight(dp(56));
+            if (params != null) { params.height = -2; view.setLayoutParams(params); }
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) normalizeSettingsControls(group.getChildAt(i));
+        }
     }
 
     private void hideSettingHeading(LinearLayout parent, View contents) {
@@ -4294,7 +4366,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (index < 0) return;
         hideSettingHeading(parent, contents);
         contents.setVisibility(View.GONE);
-        View row = createPreferenceRow(icon, title, summary,
+        View row = createNavigationPreferenceRow(icon, title, summary,
             () -> openToolDestinationPanel(parent, contents, title));
         group.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
@@ -4323,14 +4395,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
-        TextView headline = new TextView(this);
+        TextView headline = new com.google.android.material.textview.MaterialTextView(this);
         androidx.core.widget.TextViewCompat.setTextAppearance(headline,
             com.google.android.material.R.style.TextAppearance_Material3_BodyLarge);
         headline.setText(title);
         headline.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
         labels.addView(headline, new LinearLayout.LayoutParams(-1, -2));
         if (summary != null) {
-            TextView supporting = new TextView(this);
+            TextView supporting = new com.google.android.material.textview.MaterialTextView(this);
             androidx.core.widget.TextViewCompat.setTextAppearance(supporting,
                 com.google.android.material.R.style.TextAppearance_Material3_BodyMedium);
             supporting.setText(summary);
@@ -4343,7 +4415,20 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             applyMenuRowRipple(row);
             row.setFocusable(true);
             row.setOnClickListener(v -> action.run());
+
         }
+        return row;
+    }
+
+    private View createNavigationPreferenceRow(int icon, String title, String summary, Runnable action) {
+        LinearLayout row = (LinearLayout) createPreferenceRow(icon, title, summary, action);
+            ImageView trailing = new ImageView(this);
+            trailing.setImageResource(R.drawable.ms_arrow_forward);
+            trailing.setImageTintList(ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant)));
+            trailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams trailingParams = new LinearLayout.LayoutParams(dp(24), dp(24));
+            trailingParams.setMarginStart(dp(16));
+            row.addView(trailing, trailingParams);
         return row;
     }
 
@@ -4406,7 +4491,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         BrowserPanel panel = new BrowserPanel(title);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(false);
-        contents.setPadding(dp(20), dp(12), dp(20), dp(24));
+        contents.setPadding(dp(8), dp(8), dp(8), dp(24));
         scroll.addView(contents, new ScrollView.LayoutParams(-1, -2));
         panel.setContentView(scroll);
         panel.setOnDismissListener(ignored -> {
@@ -4436,7 +4521,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             toolbar.setNavigationIconTint(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
             toolbar.setNavigationContentDescription("Voltar");
             toolbar.setNavigationOnClickListener(v -> dismiss());
-            frame.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(56)));
+            toolbar.setMinimumHeight(dp(56));
+            frame.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
         }
         void setContentView(View content) {
             FrameLayout container = new FrameLayout(MainActivity.this);
@@ -6743,7 +6829,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		summary.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
 		summary.setTextSize(12);
 		summary.setPadding(dp(40), 0, dp(8), 0);
-		row.addView(toggle, new LinearLayout.LayoutParams(-1, dp(48)));
+		row.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
 		row.addView(summary, new LinearLayout.LayoutParams(-1, -2));
 		toggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
 			@Override public void onCheckedChanged(CompoundButton button, boolean checked) {
@@ -6775,7 +6861,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		summary.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
 		summary.setTextSize(12);
 		summary.setPadding(dp(40), 0, dp(8), 0);
-		row.addView(toggle, new LinearLayout.LayoutParams(-1, dp(48)));
+		row.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
 		row.addView(summary, new LinearLayout.LayoutParams(-1, -2));
 		toggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
 			@Override public void onCheckedChanged(CompoundButton button, boolean checked) {
@@ -7309,6 +7395,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         for (String[] setting : settings) {
             MaterialSwitch toggle = new MaterialSwitch(this);
             toggle.setText(setting[0]);
+            toggle.setTag(setting[1]);
             toggle.setMinHeight(dp(48));
             toggle.setPadding(dp(8), 0, dp(8), 0);
             toggle.setChecked(Dados.getBoolean(setting[1], true));
@@ -7916,6 +8003,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     readerCheckId++;
                     currentPageReaderable = false;
                     failedPageUrl = uri;
+                    if (pageErrorView != null) {
+                        TextView message = pageErrorView.findViewWithTag("page_error_message");
+                        if (message != null) message.setText("Não foi possível carregar a página. Verifique a conexão e tente novamente.");
+                    }
                     vazio.setVisibility(View.GONE);
                     if (pageErrorView != null) pageErrorView.setVisibility(View.VISIBLE);
                     updateTopBar();
@@ -8052,11 +8143,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     }
                 }
                 @Override public void onContentProcessCrashed() {
-                    logDiagnostic("Processo de conteúdo Gecko encerrou inesperadamente");
-                    if (geckoEngine != null && geckoEngine.getCurrentUri() != null && geckoEngine.getCurrentUri().startsWith("https://")) geckoEngine.reload();
-                    finishPageProgress();
-
-                    showFeedback("A página encontrou um problema. Tente recarregar.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+                    logDiagnostic("Processo de conteúdo Gecko interrompido");
+                    showContentRecovery();
                 }
                 @Override public void onScrollChanged(int scrollY) {
                     geckoScrollY = Math.max(0, scrollY);
@@ -8101,7 +8189,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	public void _armazenamento() {
 		boolean dimmed = "ativado".equals(Dados.getString("brilho", ""));
 		checkbox_brilho.setChecked(dimmed);
-		geckoView.setAlpha(dimmed ? 0.5f : 1f);
+		applyPageDimming(dimmed);
 		javaScriptEnabled = !"desativado".equals(Dados.getString("java", "ativado"));
 		checkbox_javascript2.setChecked(javaScriptEnabled);
 		if (geckoEngine != null) geckoEngine.setJavaScriptEnabled(javaScriptEnabled);

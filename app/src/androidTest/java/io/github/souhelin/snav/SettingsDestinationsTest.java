@@ -57,26 +57,41 @@ public class SettingsDestinationsTest {
         return false;
     }
 
+    private static boolean containsCard(View view) {
+        if (view instanceof com.google.android.material.card.MaterialCardView) return true;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++)
+            if (containsCard(((ViewGroup) view).getChildAt(i))) return true;
+        return false;
+    }
+
     @Test public void settingsOnlyExposeExistingDestinationsAndRestoreAppearanceContents() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
                 invoke(activity, "showScreen", new Class<?>[]{int.class}, 3);
                 ViewGroup tools = activity.findViewById(R.id.linear33);
-                for (String title : new String[]{"Configurações", "Aparência", "Privacidade e conteúdo",
-                        "Preferências", "Navegação", "Downloads", "Extensões", "Complementos", "Diagnóstico", "Copiar diagnóstico"}) {
+                assertNotNull(activity.findViewById(R.id.settings_toolbar));
+                for (String title : new String[]{"Geral", "Aparência", "Pesquisa", "Privacidade", "Segurança",
+                        "Downloads", "Notificações", "Avançado", "Sobre o Snav"}) {
                     assertNotNull(title, findText(tools, title));
                 }
                 for (String absent : new String[]{"Senhas", "Preenchimento automático", "Resumo de páginas",
-                        "Controles de inteligência artificial", "Tradução", "Idioma", "Atalhos", "Configurar atalhos"}) {
+                        "Controles de inteligência artificial", "Tradução", "Idioma", "Configurar atalhos"}) {
                     assertNull(absent, findText(tools, absent));
                 }
-                for (String tag : new String[]{"settings_preferences", "settings_navigation",
-                        "settings_extensions", "settings_diagnostics"}) {
-                    View group = tools.findViewWithTag(tag);
-                    assertNotNull(tag, group);
-                    assertTrue("Bloco deve usar MaterialCardView", group.getParent() instanceof
-                        com.google.android.material.card.MaterialCardView);
+                assertFalse("Configurações não usam cards", containsCard(tools));
+                Map<String, ?> before = new HashMap<>(activity.getSharedPreferences("Dados", 0).getAll());
+                for (String category : new String[]{"Geral", "Aparência", "Privacidade", "Segurança", "Notificações", "Avançado", "Sobre o Snav"}) {
+                    View item = clickableAncestor(findText(tools, category));
+                    assertNotNull(category, item);
+                    assertEquals("Indicador de navegação", 3, ((ViewGroup) item).getChildCount());
+                    item.performClick();
+                    ViewGroup panelHost = activity.findViewById(R.id.snav_snackbar_host);
+                    assertEquals(2, panelHost.getChildCount());
+                    assertNotNull(category, findText(panelHost.getChildAt(1), category));
+                    activity.onBackPressed();
+                    assertEquals(1, panelHost.getChildCount());
                 }
+                assertEquals("Abrir categorias não altera preferências", before, activity.getSharedPreferences("Dados", 0).getAll());
                 ViewGroup host = activity.findViewById(R.id.snav_snackbar_host);
                 int children = tools.getChildCount();
                 View appearanceRow = clickableAncestor(findText(tools, "Aparência"));

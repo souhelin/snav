@@ -56,3 +56,5 @@ transmissão de dados. Não muda delegates/APIs, assinatura ou isolamento do
 GeckoView. Não foram acrescentadas credenciais no diff revisado; essa revisão
 não equivale a uma auditoria completa de segurança. Ainda é necessária revisão
 visual no aparelho com temas claro/escuro, fonte ampliada e TalkBack.
+
+`ms_notifications.xml` usa o símbolo oficial Rounded `notifications_24px.svg`, do mesmo commit fixado `10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7` em `google/material-design-icons`, Apache-2.0, para a categoria real de notificações. Os ícones de navegação existentes permanecem inalterados.

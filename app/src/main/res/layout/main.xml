@@ -381,6 +381,16 @@
                         android:layout_height="match_parent"
                         android:background="?attr/colorSurface" />
 
+                    <View
+                        android:id="@+id/page_dimming_overlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="#80000000"
+                        android:importantForAccessibility="no"
+                        android:clickable="false"
+                        android:focusable="false"
+                        android:visibility="gone" />
+
                     <LinearLayout
                         android:id="@+id/vazio"
                         android:layout_width="match_parent"
@@ -435,6 +445,15 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:orientation="vertical">
+            <com.google.android.material.appbar.MaterialToolbar
+                android:id="@+id/settings_toolbar"
+                style="@style/Widget.Material3.Toolbar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
+                app:title="Configurações"
+                app:navigationIcon="@drawable/ms_arrow_back"
+                app:navigationContentDescription="Voltar" />
             <ScrollView
                 android:id="@+id/vscroll1"
                 android:layout_width="match_parent"
@@ -448,36 +467,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingStart="20dp"
-                    android:paddingEnd="20dp"
-                    android:paddingTop="20dp"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="0dp"
+                    android:paddingTop="8dp"
                     android:paddingBottom="24dp">
-
-                    <LinearLayout
-                        android:id="@+id/linear_tela3_base"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:paddingBottom="18dp">
-
-                        <ImageButton
-                            android:id="@+id/button_tools_back"
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
-                            android:background="?android:attr/selectableItemBackgroundBorderless"
-                            android:contentDescription="Voltar"
-                            android:padding="12dp"
-                            android:src="@drawable/ms_arrow_back"
-                            app:tint="?attr/colorOnSurface" />
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_weight="1"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="center_vertical"
-                            android:text="Configurações"
-                            android:textColor="?attr/colorOnSurface"
-                            android:textAppearance="?attr/textAppearanceTitleLarge" />
-                    </LinearLayout>
 
                     <TextView
                         android:layout_width="wrap_content"

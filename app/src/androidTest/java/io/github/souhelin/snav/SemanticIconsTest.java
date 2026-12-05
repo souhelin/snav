@@ -106,9 +106,15 @@ public class SemanticIconsTest {
                 invoke(activity, "showScreen", new Class<?>[]{int.class}, 3);
                 View root = activity.findViewById(R.id.linear33);
                 assertRowIcon(activity, root, "Aparência", R.drawable.ms_palette);
-                assertRowIcon(activity, root, "Privacidade e conteúdo", R.drawable.ms_shield);
+                assertRowIcon(activity, root, "Privacidade", R.drawable.ms_visibility_off);
+                assertRowIcon(activity, root, "Segurança", R.drawable.ms_shield);
+                assertRowIcon(activity, root, "Notificações", R.drawable.ms_notifications);
                 assertRowIcon(activity, root, "Downloads", R.drawable.ms_download);
-                assertRowIcon(activity, root, "Copiar diagnóstico", R.drawable.ms_content_copy);
+                View advanced = findText(root, "Avançado");
+                while (!advanced.isClickable()) advanced = (View) advanced.getParent();
+                advanced.performClick();
+                assertRowIcon(activity, activity.findViewById(R.id.snav_snackbar_host), "Copiar diagnóstico", R.drawable.ms_content_copy);
+                activity.onBackPressed();
                 assertTrue(render(((MaterialButton) activity.findViewById(R.id.button_default_browser)).getIcon())
                     .sameAs(render(activity.getDrawable(R.drawable.ms_web))));
                 assertTrue(render(((MaterialButton) activity.findViewById(R.id.button_extensions)).getIcon())
