@@ -45,14 +45,15 @@ Veja [cores e mensagens](docs/MATERIAL_COLOR_E_SNACKBAR.md) para os detalhes da 
 - A tela inicial exibe até quatro atalhos fixados e quatro páginas recentes. Os atalhos podem ser editados e gerenciados.
 - Puxe a página para baixo a partir do topo para tentar atualizá-la. O gesto depende da resposta do Gecko e pode ser rejeitado para evitar atualizações acidentais. Em páginas curtas, sem rolagem, o gesto não funcionou no emulador testado; nesse caso, use a opção de recarregar no menu. Consulte [atualização por arrasto](docs/PULL_TO_REFRESH.md).
 - Consulte informações do site e use o modo de leitura ou a tradução quando estiverem disponíveis. O resultado depende da página e dos serviços envolvidos.
+- No menu de três pontos, ative **Site de computador** para solicitar a versão para desktop e usar um viewport mais amplo. A página é recarregada; a escolha fica na aba atual, inclusive após restaurá-la. Alguns sites ainda podem exibir a versão móvel.
 
 As correções de interface, permissões e lacunas conhecidas da integração estão registradas na [revisão do GeckoView](docs/REVISAO_GECKOVIEW_E_INTERFACE.md).
 
 ## Extensões
 
-Em **Ferramentas > Extensões**, o gerenciador permite pesquisar no catálogo da Mozilla e instalar arquivos XPI por HTTPS ou pelo seletor de arquivos. O download e a instalação pedem confirmação. O GeckoView verifica o pacote e sua assinatura.
+Em **Ferramentas > Extensões**, o gerenciador nativo abre o catálogo da Mozilla em uma aba para pesquisar extensões e também permite selecionar um arquivo XPI. Links diretos HTTPS para arquivos `.xpi` podem iniciar a instalação com confirmação. O GeckoView verifica o pacote e sua assinatura; a disponibilidade do botão de instalação no site depende da compatibilidade indicada pela Mozilla e do comportamento do próprio site.
 
-A tela também oferece controles para ativar, desativar, atualizar e remover extensões, além de revogar permissões opcionais.
+A tela também oferece controles para ativar, desativar, atualizar e remover extensões, além de revogar permissões opcionais. Quando a extensão está ativada e fornece uma página de opções válida, suas configurações podem ser abertas pelo gerenciador.
 
 A instalação de uma extensão não garante compatibilidade. A integração com abas e menus de contexto é limitada, e o Snav não oferece um canal genérico de mensagens nativas para extensões de terceiros. O suporte a cada extensão e às suas APIs depende do GeckoView e do que o aplicativo implementa.
 

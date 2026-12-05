@@ -101,6 +101,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private static final String STATE_GECKO_URI = "snav_gecko_current_uri";
 	private GeckoSession.PermissionDelegate.Callback pendingAndroidPermissionCallback;
 	private String pendingAndroidPermissionOrigin;
+    private GeckoSession pendingAndroidPermissionSession;
+    private androidx.appcompat.app.AlertDialog androidConsentDialog;
+    private GeckoSession mediaConsentSession;
+    private String mediaConsentOrigin;
+    private java.util.Set<String> mediaConsentPermissions = new java.util.HashSet<>();
+    private long mediaConsentDeadline;
+    private long permissionDocumentEpoch, pendingAndroidPermissionEpoch, pendingNotificationEpoch;
+    private GeckoSession pendingNotificationSession;
+    private final java.util.List<androidx.appcompat.app.AlertDialog> sitePermissionDialogs = new java.util.ArrayList<>();
 	private String[] pendingAndroidPermissions;
     private final java.util.List<GeckoResult<Integer>> pendingContentPermissions = new java.util.ArrayList<>();
     private GeckoResult<Integer> pendingNotificationPermission;
@@ -126,7 +135,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private LinearLayout linear1;
 	private LinearLayout tela1;
 	private LinearLayout tela2;
-	private LinearLayout tela3;
+	private FrameLayout tela3;
+    private SettingsSearchController settingsSearch;
+    private TextView searchEngineSummary;
+    private androidx.appcompat.app.AlertDialog webContextMenu;
+    private final java.util.Set<File> privateImageExports = new java.util.HashSet<>();
+    private boolean contextImageBusy;
+    private TranslationOfferController translationOffers;
+    private volatile long translationDocumentEpoch;
 	private TextView text_icon;
 	private LinearLayout linear_barra_pesquisa;
 	private EditText edittext1;
@@ -143,7 +159,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private TextView text2;
 	private ScrollView vscroll1;
 	private LinearLayout linear33;
-	private LinearLayout linear_tela3_base;
+    private final java.util.LinkedHashMap<String, LinearLayout> settingsCategories = new java.util.LinkedHashMap<>();
 
 	private LinearLayout linear_escurecer;
 	private LinearLayout linear_JavaScript;
@@ -219,7 +235,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			if (tabBundles != null) {
 				for (Bundle item : tabBundles) {
 					GeckoSession.SessionState state = Build.VERSION.SDK_INT >= 33 ? item.getParcelable("state", GeckoSession.SessionState.class) : (GeckoSession.SessionState) item.getParcelable("state");
-					browserTabs.add(new BrowserTab(item.getString("title"), item.getString("url"), state));
+					BrowserTab tab = new BrowserTab(item.getString("title"), item.getString("url"), state);
+                    tab.desktopMode = item.getBoolean("desktop_mode", false);
+                    browserTabs.add(tab);
 				}
 				if (!browserTabs.isEmpty()) activeBrowserTab = Math.max(0, Math.min(_savedInstanceState.getInt(STATE_ACTIVE_TAB, 0), browserTabs.size() - 1));
 			}
@@ -233,6 +251,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             showScreen(_savedInstanceState.getInt("snav_visible_screen", 1));
         }
 		addDiagnosticMenuAction();
+        setupSettingsSearch();
+        ContextImageStore.clearPrivate(getCacheDir());
+        geckoView.setSaveEnabled(false);
+        edittext1.setSaveEnabled(false);
+        edittext1.setImeOptions(edittext1.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        text_barra.setSaveEnabled(false);
 		showPendingCrashReport();
         if (_savedInstanceState != null && _savedInstanceState.getBoolean(STATE_EXTERNAL_RETURN, false)
             && geckoEngine != null) externalReturnSession = geckoEngine.getSession();
@@ -314,7 +338,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             createBrowserTab(url);
         } else {
             // Never discard the requested link when the tab limit has been reached.
-            Toast.makeText(this, "Limite de abas atingido. Abrindo na aba atual.", Toast.LENGTH_SHORT).show();
+            showFeedback("Limite de abas atingido. Abrindo na aba atual.", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
             exitReaderMode();
             loadUrlWithPrivacyHeaders(url);
             showScreen(2);
@@ -337,6 +361,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		GeckoSession geckoSession;
 		Bitmap thumbnail;
 		boolean readerable;
+        boolean desktopMode;
+        boolean privateMode;
 		BrowserTab(String title, String url, GeckoSession.SessionState state) {
 			this.title = title;
 			this.url = url;
@@ -415,7 +441,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		text2 = findViewById(R.id.text2);
 		vscroll1 = findViewById(R.id.vscroll1);
 		linear33 = findViewById(R.id.linear33);
-		linear_tela3_base = findViewById(R.id.linear_tela3_base);
+
 
 		linear_escurecer = findViewById(R.id.linear_escurecer);
 		linear_JavaScript = findViewById(R.id.linear_JavaScript);
@@ -441,9 +467,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		updateAddressBarDisplay(null);
 		updateHomePrivacyPill();
 
-        findViewById(R.id.button_tools_back).setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View view) { returnFromTools(); }
-        });
+        ((com.google.android.material.appbar.MaterialToolbar) findViewById(R.id.settings_toolbar))
+            .setNavigationOnClickListener(view -> returnFromTools());
         View searchBackButton = findViewById(R.id.button_search_back);
         if (searchBackButton != null) {
             searchBackButton.setOnClickListener(view -> closeSearchScreen(true));
@@ -588,10 +613,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				final boolean _isChecked = _param2;
 				if (_isChecked) {
 					Dados.edit().putString("brilho", "ativado").apply();
-					geckoView.setAlpha(0.5f);
+					applyPageDimming(true);
 				} else {
 					Dados.edit().putString("brilho", "desativado").apply();
-					geckoView.setAlpha(1f);
+					applyPageDimming(false);
 				}
 			}
 		});
@@ -627,7 +652,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		String destination = resolveNavigationInput(input);
 		if (destination == null) return false;
 
-		if (browserLibraryStore != null && destination.equals(buildSearchUrl(input))) {
+		if (!isPrivateTab() && browserLibraryStore != null && destination.equals(buildSearchUrl(input))) {
 			browserLibraryStore.addRecentSearch(input);
 		}
 
@@ -706,7 +731,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private void navigateFromSearchSuggestion(String value, boolean isSearchQuery) {
 		if (value == null || value.trim().isEmpty()) return;
 		String trimmed = value.trim();
-		if (isSearchQuery && browserLibraryStore != null) {
+		if (!isPrivateTab() && isSearchQuery && browserLibraryStore != null) {
 			browserLibraryStore.addRecentSearch(trimmed);
 		}
 		String destination = isSearchQuery ? buildSearchUrl(trimmed) : trimmed;
@@ -1159,15 +1184,23 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			|| value.matches("(?i)^localhost(?::\\d{1,5})?(?:/[^\\s]*)?$");
 	}
 
-	private String buildSearchUrl(String query) {
-		try {
-			return "https://www.google.com/search?q="
-				+ java.net.URLEncoder.encode(query, "UTF-8");
-		} catch (Exception error) {
-			logDiagnostic("Falha ao codificar consulta de pesquisa");
-			return null;
-		}
-	}
+    private String buildSearchUrl(String query) {
+        return SearchEngine.fromId(Dados == null ? null : Dados.getString(SearchEngine.PREFERENCE, "google")).searchUrl(query);
+    }
+
+    private void chooseSearchEngine() {
+        SearchEngine[] engines = SearchEngine.values();
+        String[] labels = new String[engines.length];
+        for (int i = 0; i < engines.length; i++) labels[i] = engines[i].label;
+        int[] selected = {SearchEngine.fromId(Dados.getString(SearchEngine.PREFERENCE, "google")).ordinal()};
+        SnavSnackbar.dialogBuilder(this).setTitle("Mecanismo de pesquisa")
+            .setSingleChoiceItems(labels, selected[0], (dialog, index) -> selected[0] = index)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Salvar", (dialog, which) -> {
+                Dados.edit().putString(SearchEngine.PREFERENCE, engines[selected[0]].id).apply();
+                if (searchEngineSummary != null) searchEngineSummary.setText("Mecanismo padrão: " + engines[selected[0]].label);
+            }).show();
+    }
 
 	private void startDiagnostics() {
 		final java.io.File directory = getFilesDir();
@@ -1278,32 +1311,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		}
 	}
 
-	private void addDiagnosticMenuAction() {
-		if (linear33 == null) return;
-		TextView action = new TextView(this);
-		action.setText("Copiar diagnóstico");
-		action.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-		action.setTextSize(14);
-		action.setGravity(Gravity.CENTER_VERTICAL);
-		int horizontal = (int) (16 * getResources().getDisplayMetrics().density + 0.5f);
-		int vertical = (int) (14 * getResources().getDisplayMetrics().density + 0.5f);
-		action.setPadding(horizontal, vertical, horizontal, vertical);
-		android.util.TypedValue rippleBackground = new android.util.TypedValue();
-		if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, rippleBackground, true)) {
-			action.setBackgroundResource(rippleBackground.resourceId);
-		}
-		action.setClickable(true);
-		action.setFocusable(true);
-		action.setContentDescription("Copiar relatório de diagnóstico do Snav");
-		action.setOnClickListener(new View.OnClickListener() {
-			@Override
-			public void onClick(View view) {
-				copyDiagnosticReport();
-			}
-		});
-		linear33.addView(action, new LinearLayout.LayoutParams(
-			LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-	}
+    private void addDiagnosticMenuAction() {
+        if (linear33 == null) return;
+        LinearLayout diagnostics = settingsCategories.get("Avançado");
+        if (diagnostics == null) return;
+        addPreferenceHeading(diagnostics, "Diagnóstico");
+        View action = createPreferenceRow(R.drawable.ms_content_copy, "Copiar diagnóstico",
+            "Copiar o relatório do Snav", this::copyDiagnosticReport);
+        action.setContentDescription("Copiar relatório de diagnóstico do Snav");
+        diagnostics.addView(action, new LinearLayout.LayoutParams(-1, -2));
+    }
 
 	private void showPendingCrashReport() {
 		final java.io.File marker = new java.io.File(getFilesDir(), PENDING_CRASH_FILE);
@@ -1329,12 +1346,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				(ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
 			if (clipboard == null) return false;
 			clipboard.setPrimaryClip(ClipData.newPlainText("Snav diagnóstico", report.toString()));
-			Toast.makeText(this, "Diagnóstico copiado. Revise o conteúdo antes de compartilhar.",
-				Toast.LENGTH_LONG).show();
+			showFeedback("Diagnóstico copiado. Revise o conteúdo antes de compartilhar.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return true;
 		} catch (Exception error) {
 			android.util.Log.e("SnavDiagnostic", "Falha ao copiar diagnóstico", error);
-			Toast.makeText(this, "Não foi possível copiar o diagnóstico", Toast.LENGTH_LONG).show();
+			showFeedback("Não foi possível copiar o diagnóstico", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return false;
 		}
 	}
@@ -1356,50 +1372,44 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		}
 	}
 
-	@Override
-	protected void onSaveInstanceState(Bundle outState) {
-        if (pendingExternalHttp != null) outState.putString(STATE_EXTERNAL_HTTP, pendingExternalHttp);
-        if (geckoEngine != null && externalReturnSession != null
-            && externalReturnSession == geckoEngine.getSession()) {
-            outState.putBoolean(STATE_EXTERNAL_RETURN, true);
-        }
-        if (tela1 != null && tela2 != null && tela3 != null) {
-            outState.putInt("snav_visible_screen", tela3.getVisibility() == View.VISIBLE ? 3 : tela2.getVisibility() == View.VISIBLE ? 2 : 1);
-            outState.putBoolean("snav_tools_from_browser", toolsOpenedFromBrowser);
-        }
-		if (geckoEngine != null) {
-			geckoEngine.flushSessionState();
-			GeckoSession.SessionState state = geckoEngine.getSessionState();
-			String uri = geckoEngine.getCurrentUri();
-            // A fresh external navigation can be saved before Gecko reports its first location.
-            if (!browserTabs.isEmpty() && (uri == null || "about:blank".equals(uri))) {
-                String requested = browserTabs.get(activeBrowserTab).url;
-                if (isSecureOrigin(requested)) { uri = requested; state = null; }
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        if (pendingExternalHttp != null && !isPrivateTab()) outState.putString(STATE_EXTERNAL_HTTP, pendingExternalHttp);
+        if (geckoEngine != null && !isPrivateTab() && externalReturnSession == geckoEngine.getSession()) outState.putBoolean(STATE_EXTERNAL_RETURN, true);
+        outState.putInt("snav_visible_screen", isPrivateTab() ? 1 : tela3.getVisibility() == View.VISIBLE ? 3 : tela2.getVisibility() == View.VISIBLE ? 2 : 1);
+        outState.putBoolean("snav_tools_from_browser", !isPrivateTab() && toolsOpenedFromBrowser);
+        if (geckoEngine != null) {
+            captureActiveTabState();
+            if (!isPrivateTab()) {
+                GeckoSession.SessionState state = geckoEngine.getSessionState();
+                String uri = geckoEngine.getCurrentUri();
+                if (!browserTabs.isEmpty() && (uri == null || "about:blank".equals(uri))) {
+                    String requested = browserTabs.get(activeBrowserTab).url;
+                    if (isSecureOrigin(requested)) { uri = requested; state = null; }
+                }
+                if (state != null) outState.putParcelable(STATE_GECKO_SESSION, state);
+                if (uri != null) outState.putString(STATE_GECKO_URI, uri);
             }
-			if (state != null) outState.putParcelable(STATE_GECKO_SESSION, state);
-			if (uri != null) outState.putString(STATE_GECKO_URI, uri);
-			if (!browserTabs.isEmpty()) {
-				BrowserTab active = browserTabs.get(activeBrowserTab);
-				active.state = state == null ? null : new GeckoSession.SessionState(state);
-				active.url = uri; active.title = currentPageTitle;
-				ArrayList<Bundle> tabBundles = new ArrayList<>();
-				for (BrowserTab tab : browserTabs) {
-					if (tab != active && tab.geckoSession != null && geckoEngine.ownsSession(tab.geckoSession)) {
-						geckoEngine.flushSessionState(tab.geckoSession);
-						GeckoSession.SessionState tabState = geckoEngine.getSessionState(tab.geckoSession);
-						if (tabState != null) tab.state = new GeckoSession.SessionState(tabState);
-					}
-					Bundle item = new Bundle();
-					item.putString("title", tab.title);
-					item.putString("url", tab.url);
-					if (tab.state != null) item.putParcelable("state", tab.state);
-					tabBundles.add(item);
-				}
-				outState.putParcelableArrayList(STATE_BROWSER_TABS, tabBundles); outState.putInt(STATE_ACTIVE_TAB, activeBrowserTab);
-			}
-		}
-		super.onSaveInstanceState(outState);
-	}
+            ArrayList<Bundle> saved = new ArrayList<>();
+            int selected = 0;
+            for (int i = 0; i < browserTabs.size(); i++) {
+                BrowserTab tab = browserTabs.get(i);
+                if (tab.privateMode) continue;
+                if (i == activeBrowserTab) selected = saved.size();
+                if (tab.geckoSession != null && geckoEngine.ownsSession(tab.geckoSession)) {
+                    geckoEngine.flushSessionState(tab.geckoSession);
+                    tab.state = geckoEngine.getSessionState(tab.geckoSession);
+                }
+                Bundle item = new Bundle();
+                item.putString("title", tab.title); item.putString("url", tab.url);
+                item.putBoolean("desktop_mode", tab.desktopMode);
+                if (tab.state != null) item.putParcelable("state", tab.state);
+                saved.add(item);
+            }
+            outState.putParcelableArrayList(STATE_BROWSER_TABS, saved);
+            outState.putInt(STATE_ACTIVE_TAB, selected);
+        }
+        super.onSaveInstanceState(outState);
+    }
 
 	@Override
 	protected void onStart() {
@@ -1415,6 +1425,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	protected void onResume() {
 		super.onResume();
         activityResumed = true;
+        SnavSnackbar.onResume(this);
         if (fullScreenController != null) {
             fullScreenController.onActivityVisibilityChanged(true);
         }
@@ -1435,6 +1446,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	@Override
 	protected void onPause() {
         activityResumed = false;
+        dismissWebContextMenu();
+        SnavSnackbar.onPause(this);
+        if (androidConsentDialog != null) androidConsentDialog.dismiss();
+        for (androidx.appcompat.app.AlertDialog dialog : new java.util.ArrayList<>(sitePermissionDialogs)) dialog.dismiss();
+        if (geckoPrompts != null) geckoPrompts.cancelChoicePrompt();
         if (browserToolbar != null) browserToolbar.cancel();
         if (extensionManager != null) extensionManager.setActive(false);
         updateBrowserActivity();
@@ -1491,6 +1507,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		logDiagnostic("Ciclo de vida: onDestroy; isFinishing=" + isFinishing());
         if (externalLinkDialog != null) externalLinkDialog.dismiss();
         externalLinkDialog = null;
+        dismissWebContextMenu();
+        for (File file : privateImageExports) file.delete();
+        privateImageExports.clear();
+        if (translationOffers != null) translationOffers.close();
+        if (settingsSearch != null) settingsSearch.close();
         if (geckoPrompts != null) geckoPrompts.close();
         if (browserToolbar != null) browserToolbar.cancel();
 		if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
@@ -1605,10 +1626,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
 	private void showTranslationBottomSheet() {
 		if (geckoEngine == null || !isSecureOrigin(geckoEngine.getCurrentUri())) {
-			Toast.makeText(this, "Abra uma página HTTPS para traduzir", Toast.LENGTH_SHORT).show();
+			showFeedback("Abra uma página HTTPS para traduzir", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			return;
 		}
-		final BottomSheetDialog sheet = new BottomSheetDialog(this);
+        final GeckoSession translatingSession = geckoEngine.getSession();
+        final String translatingUri = geckoEngine.getCurrentUri();
+        final long documentEpoch = translationDocumentEpoch;
+		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(28));
@@ -1721,7 +1745,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 									ArrayAdapter<String> targetAdapter = new ArrayAdapter<>(MainActivity.this, android.R.layout.simple_dropdown_item_1line, targetNames);
 									toInput.setAdapter(targetAdapter);
 									fromInput.setText(sourceNames.get(findLanguageIndex(sourceLanguages, detectedPageLanguage)), false);
-									toInput.setText(targetNames.get(findLanguageIndex(targetLanguages, "pt")), false);
+									toInput.setText(targetNames.get(findLanguageIndex(targetLanguages, TranslationOfferController.supported(targetLanguages, userTranslationLocale().toLanguageTag()))), false);
 									status.setText(detectedPageLanguage == null
 										? "Selecione o idioma da página"
 										: "Idioma detectado: " + detectedPageLanguage);
@@ -1744,6 +1768,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		translate.setOnClickListener(new View.OnClickListener() {
 			@Override public void onClick(View view) {
 				if (sourceLanguages.isEmpty() || targetLanguages.isEmpty() || geckoEngine == null) return;
+                if (documentEpoch != translationDocumentEpoch || translatingSession != geckoEngine.getSession()
+                    || !translatingUri.equals(geckoEngine.getCurrentUri())) { sheet.dismiss(); return; }
 				int fromIndex = sourceNames.indexOf(fromInput.getText().toString());
 				int toIndex = targetNames.indexOf(toInput.getText().toString());
 				if (fromIndex < 0 || toIndex < 0) {
@@ -1760,15 +1786,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				translate.setEnabled(false);
 				translationHandler.post(new Runnable() {
 					@Override public void run() {
-						if (isFinishing() || isDestroyed() || geckoEngine == null) return;
-						geckoEngine.getSession().getSessionTranslation().translate(from, to,
+						if (isFinishing() || isDestroyed() || documentEpoch != translationDocumentEpoch) return;
+						translatingSession.getSessionTranslation().translate(from, to,
 							new TranslationsController.SessionTranslation.TranslationOptions.Builder().downloadModel(true).build()
 						).accept(
 							new GeckoResult.Consumer<Void>() {
 								@Override public void accept(Void ignored) {
 									runOnUiThread(new Runnable() {
 										@Override public void run() {
-											if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Tradução iniciada", Toast.LENGTH_SHORT).show();
+											if (!isFinishing() && !isDestroyed()) showFeedback("Tradução iniciada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 											sheet.dismiss();
 										}
 									});
@@ -1795,8 +1821,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				if (geckoEngine == null) return;
 				translationHandler.post(new Runnable() {
 					@Override public void run() {
-						if (isFinishing() || isDestroyed() || geckoEngine == null) return;
-						geckoEngine.getSession().getSessionTranslation().restoreOriginalPage().accept(
+						if (isFinishing() || isDestroyed() || documentEpoch != translationDocumentEpoch) return;
+						translatingSession.getSessionTranslation().restoreOriginalPage().accept(
 							new GeckoResult.Consumer<Void>() {
 								@Override public void accept(Void ignored) {
 									runOnUiThread(new Runnable() {
@@ -1821,10 +1847,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	private void showReaderOptionsBottomSheet() {
 		final String current = geckoEngine == null ? null : geckoEngine.getCurrentUri();
 		if (current == null || !isSecureOrigin(current)) {
-			Toast.makeText(this, "Abra uma página HTTPS para usar o modo de leitura", Toast.LENGTH_SHORT).show();
+			showFeedback("Abra uma página HTTPS para usar o modo de leitura", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			return;
 		}
-		final BottomSheetDialog sheet = new BottomSheetDialog(this);
+		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(28));
@@ -1874,7 +1900,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		if (geckoEngine == null || !isSecureOrigin(sourceUri)) {
 			readerModePending = false;
 			readerOriginalUri = null;
-			Toast.makeText(this, "Não foi possível preparar a página para leitura", Toast.LENGTH_LONG).show();
+			showFeedback("Não foi possível preparar a página para leitura", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return;
 		}
 		final GeckoSession sourceSession = geckoEngine.getSession();
@@ -1969,7 +1995,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		readerModePending = false;
 		readerOriginalUri = null;
 		updateTopBar();
-		Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+		showFeedback(message, com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 	}
 
 	private void displayReaderContent(String sourceUri, String article) {
@@ -2065,7 +2091,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		}
 		final String current = geckoEngine == null ? null : geckoEngine.getCurrentUri();
 		if (current == null || !isSecureOrigin(current)) {
-			Toast.makeText(this, "Abra uma página HTTPS para usar o modo de leitura", Toast.LENGTH_SHORT).show();
+			showFeedback("Abra uma página HTTPS para usar o modo de leitura", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			return;
 		}
 		if (!readerModePending) {
@@ -2164,6 +2190,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             dismissHomeSearchKeyboard();
             searchScreenOverlay.setVisibility(View.GONE);
         }
+        if (screen != 3 && settingsSearch != null) settingsSearch.close();
+        if (screen != 2) dismissWebContextMenu();
         if (screen != 2 && geckoPrompts != null) geckoPrompts.cancelPending();
         if (screen != 2 && isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         tela1.setVisibility(screen == 1 ? View.VISIBLE : View.GONE);
@@ -2175,8 +2203,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (screen == 1) refreshHomeShortcuts();
     }
 
+    private void applyPageDimming(boolean dimmed) {
+        if (geckoView != null) geckoView.setAlpha(1f);
+        View overlay = findViewById(R.id.page_dimming_overlay);
+        if (overlay != null) overlay.setVisibility(dimmed ? View.VISIBLE : View.GONE);
+    }
+
     private boolean hasUsablePage() {
         return geckoEngine != null && isSecureOrigin(geckoEngine.getCurrentUri())
+            && !geckoEngine.needsContentRecovery(geckoEngine.getSession())
             && !pageLoading && vazio.getVisibility() != View.VISIBLE
             && (pageErrorView == null || pageErrorView.getVisibility() != View.VISIBLE);
     }
@@ -2186,6 +2221,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void updateBrowserActivity() {
+        refreshTranslationOffer();
         if (geckoEngine != null) {
             boolean keepActiveInPip = activityStarted && isInPictureInPictureMode();
             geckoEngine.setActive((activityResumed || keepActiveInPip)
@@ -2267,6 +2303,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void updateTopBar() {
+        refreshTranslationOffer();
         if (linear_b == null || tela1 == null || text_barra == null) return;
         boolean browser = tela2.getVisibility() == View.VISIBLE;
         linear_b.setClickable(browser);
@@ -2302,7 +2339,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface);
         int onSurfaceVariantColor = themeColor(
             com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
-        text_barra.setText(formatAddressForToolbar(uri, onSurfaceColor, onSurfaceVariantColor));
+        CharSequence address = formatAddressForToolbar(uri, onSurfaceColor, onSurfaceVariantColor);
+        text_barra.setText(isPrivateTab() ? android.text.TextUtils.concat("Privada · ", address) : address);
     }
 
     static CharSequence formatAddressForToolbar(String uri, int hostColor, int pathColor) {
@@ -2365,6 +2403,24 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         showScreen(toolsOpenedFromBrowser ? 2 : 1);
     }
 
+    private void showContentRecovery() {
+        clearTransientPermissionConsent();
+        exitReaderMode();
+        finishPageProgress();
+        currentPageReaderable = false;
+        detectedPageLanguage = null;
+        readerCheckId++;
+        failedPageUrl = geckoEngine == null ? null : geckoEngine.getRecoveryUri();
+        if (vazio != null) vazio.setVisibility(View.GONE);
+        if (pageErrorView != null) {
+            TextView message = pageErrorView.findViewWithTag("page_error_message");
+            if (message != null) message.setText("A página foi interrompida pelo sistema ou pelo motor de navegação. Toque em Tentar novamente para reabri-la.");
+            pageErrorView.setVisibility(View.VISIBLE);
+            pageErrorView.bringToFront();
+        }
+        updateTopBar();
+    }
+
     private void setupPageErrorView() {
         LinearLayout error = new LinearLayout(this);
         error.setOrientation(LinearLayout.VERTICAL);
@@ -2372,6 +2428,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         error.setPadding(dp(24), dp(24), dp(24), dp(24));
         error.setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface));
         TextView message = new TextView(this);
+        message.setTag("page_error_message");
         message.setText("Não foi possível carregar a página. Verifique a conexão e tente novamente.");
         message.setGravity(Gravity.CENTER);
         message.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
@@ -2648,7 +2705,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void showShortcutMenu(final BrowserLibraryStore.Entry entry, final boolean pinned) {
-        final BottomSheetDialog sheet = new BottomSheetDialog(this);
+        final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(22), dp(8), dp(22), dp(24));
@@ -2692,7 +2749,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 addMenuSheetRow(root, R.drawable.ms_history, "Remover dos recentes", true, new Runnable() {
                     @Override public void run() {
                         sheet.dismiss(); browserLibraryStore.removeHistory(entry.url); refreshHomeShortcuts();
-                        Toast.makeText(MainActivity.this, "Página removida dos recentes", Toast.LENGTH_SHORT).show();
+                        showFeedback("Página removida dos recentes", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                     }
                 });
             }
@@ -2756,7 +2813,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (entry != null) url.setText(entry.url);
         urlLayout.addView(url, new LinearLayout.LayoutParams(-1, -2));
         content.addView(urlLayout, new LinearLayout.LayoutParams(-1, -2));
-        final androidx.appcompat.app.AlertDialog dialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        final androidx.appcompat.app.AlertDialog dialog = SnavSnackbar.dialogBuilder(this)
             .setTitle(entry == null ? "Adicionar site" : "Editar página fixada")
             .setView(content).setNegativeButton("Cancelar", null).setPositiveButton("Salvar", null).create();
         dialog.setOnShowListener(new DialogInterface.OnShowListener() {
@@ -2777,7 +2834,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                         }
                         Dados.edit().putBoolean("home_shortcuts_visible", true).putBoolean("home_show_pinned", true).apply();
                         dialog.dismiss(); refreshHomeShortcuts();
-                        Toast.makeText(MainActivity.this, entry == null ? "Página fixada" : "Página atualizada", Toast.LENGTH_SHORT).show();
+                        showFeedback(entry == null ? "Página fixada" : "Página atualizada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                     }
                 });
             }
@@ -2785,129 +2842,169 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         dialog.show();
     }
 
+    private void dismissWebContextMenu() {
+        if (webContextMenu != null) webContextMenu.dismiss();
+        webContextMenu = null;
+    }
+
+    private java.util.function.BooleanSupplier contextValidity(GeckoSession source) {
+        final long epoch = translationDocumentEpoch;
+        final String document = geckoEngine == null ? null : geckoEngine.getCurrentUri();
+        return () -> !isFinishing() && !isDestroyed() && activityResumed && geckoEngine != null
+            && geckoEngine.ownsSession(source) && geckoEngine.getSession() == source
+            && epoch == translationDocumentEpoch && java.util.Objects.equals(document, geckoEngine.getCurrentUri())
+            && hasPageForActions();
+    }
+
     private void showWebContextMenu(int x, int y, GeckoSession.ContentDelegate.ContextElement element) {
-        if (element == null || browserContentContainer == null || !hasPageForActions()) return;
-        final String link = isSecureOrigin(element.linkUri) ? element.linkUri : null;
-        final String image = element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE
-            && isSecureOrigin(element.srcUri) ? element.srcUri : null;
-        if (link == null && image == null) return;
-        View anchor = new View(this);
-        int[] location = new int[2];
-        browserContentContainer.getLocationOnScreen(location);
-        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(dp(1), dp(1));
-        position.leftMargin = Math.max(0, Math.min(browserContentContainer.getWidth() - 1, x - location[0]));
-        position.topMargin = Math.max(0, Math.min(browserContentContainer.getHeight() - 1, y - location[1]));
-        browserContentContainer.addView(anchor, position);
-        androidx.appcompat.widget.PopupMenu popup = new androidx.appcompat.widget.PopupMenu(this, anchor);
-        if (link != null) {
-            popup.getMenu().add("Abrir link em nova aba").setOnMenuItemClickListener(item -> { createBrowserTab(link); return true; });
-            popup.getMenu().add("Copiar endereço do link").setOnMenuItemClickListener(item -> { copyContextAddress(link); return true; });
-            popup.getMenu().add("Compartilhar link").setOnMenuItemClickListener(item -> { shareContextAddress(link); return true; });
+        if (element == null || geckoEngine == null || !hasPageForActions() || !activityResumed || activePanel != null) return;
+        dismissWebContextMenu();
+        final GeckoSession source = geckoEngine.getSession();
+        final boolean privateMode = source.getSettings().getUsePrivateMode();
+        final java.util.function.BooleanSupplier valid = contextValidity(source);
+        final List<WebContextActions.Action> actions = WebContextActions.forElement(element);
+        if (actions.isEmpty()) {
+            showFeedback("Conteúdo indisponível. Links e imagens precisam de um endereço HTTPS acessível. Para texto, mantenha pressionada uma palavra.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+            return;
         }
-        if (image != null) {
-            popup.getMenu().add("Abrir imagem").setOnMenuItemClickListener(item -> { loadUrlWithPrivacyHeaders(image); return true; });
-            popup.getMenu().add("Salvar imagem").setOnMenuItemClickListener(item -> { downloadShortcut(image); return true; });
-            popup.getMenu().add("Compartilhar imagem").setOnMenuItemClickListener(item -> { shareContextImage(image); return true; });
-        }
-        popup.setOnDismissListener(menu -> browserContentContainer.removeView(anchor));
-        anchor.post(() -> {
-            if (!isFinishing() && !isDestroyed() && anchor.isAttachedToWindow()) popup.show();
-            else browserContentContainer.removeView(anchor);
-        });
+        String[] labels = new String[actions.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = actions.get(i).label;
+        boolean image = element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE;
+        String title = image ? (element.linkUri == null ? "Imagem" : "Link e imagem") : "Link";
+        androidx.appcompat.app.AlertDialog dialog = SnavSnackbar.dialogBuilder(this)
+            .setTitle(title).setItems(labels, (window, index) -> {
+                if (!valid.getAsBoolean()) { showFeedback("A página mudou. Abra o menu novamente.", null, null); return; }
+                WebContextActions.Action action = actions.get(index);
+                switch (action.kind) {
+                    case OPEN_LINK: createBrowserTab(action.value, false); break;
+                    case OPEN_PRIVATE: createBrowserTab(action.value, true); break;
+                    case COPY_LINK: copyContextText("Endereço", action.value); break;
+                    case SHARE_LINK: shareContextAddress(action.value); break;
+                    case VIEW_IMAGE: createBrowserTab(action.value, privateMode); break;
+                    case DOWNLOAD_IMAGE: downloadShortcut(action.value, privateMode, valid); break;
+                    case COPY_IMAGE: exportContextImage(action.value, true, privateMode, valid); break;
+                    case SHARE_IMAGE: exportContextImage(action.value, false, privateMode, valid); break;
+                    case COPY_TEXT: copyContextText("Texto", action.value); break;
+                    case SHARE_TEXT: shareContextAddress(action.value); break;
+                }
+            }).setNegativeButton("Fechar", null).create();
+        webContextMenu = dialog;
+        dialog.setOnDismissListener(ignored -> { if (webContextMenu == dialog) webContextMenu = null; });
+        dialog.show();
+        if (image && !WebContextActions.secure(element.srcUri))
+            showFeedback("A imagem usa um endereço local ou não suportado; suas ações não estão disponíveis.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
     }
 
-    private void copyContextAddress(String url) {
-        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("Endereço", url));
-        showFeedback("Endereço copiado", null, null);
-    }
-
-    private void shareContextAddress(String url) {
-        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url);
-        try { startActivity(Intent.createChooser(send, "Compartilhar")); }
-        catch (ActivityNotFoundException e) { showFeedback("Nenhum aplicativo disponível", null, null); }
-    }
-
-    private void shareContextImage(String url) {
-        if (!isSecureOrigin(url) || geckoEngine == null) return;
+    private void copyContextText(String label, String value) {
         try {
-            new GeckoWebExecutor(GeckoEngineController.getRuntime())
-                .fetch(new WebRequest.Builder(url).build(), GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS)
-                .accept(response -> {
-                    if (isFinishing() || isDestroyed()) { closeResponseBody(response); return; }
-                    String contentType = responseHeader(response, "Content-Type");
-                    final String mime = contentType == null ? "" : contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
-                    if (response == null || response.body == null || response.statusCode < 200 || response.statusCode >= 300
-                        || !isSecureOrigin(response.uri) || !mime.startsWith("image/")) {
-                        closeResponseBody(response); showFeedback("Não foi possível compartilhar a imagem", null, null); return;
-                    }
-                    response.setReadTimeoutMillis(30000);
-                    Context app = getApplicationContext();
-                    java.lang.ref.WeakReference<MainActivity> owner = new java.lang.ref.WeakReference<>(this);
-                    new Thread(() -> {
-                        java.io.File file = null;
-                        boolean success = false;
-                        try (java.io.InputStream in = response.body) {
-                            java.io.File directory = new java.io.File(app.getCacheDir(), "shared_images");
-                            if (!directory.exists() && !directory.mkdirs()) throw new IOException("Cache indisponível");
-                            java.io.File[] previous = directory.listFiles();
-                            if (previous != null) for (java.io.File old : previous)
-                                if (System.currentTimeMillis() - old.lastModified() > 24L * 60 * 60 * 1000) old.delete();
-                            String extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
-                            if (extension == null || !extension.matches("[a-zA-Z0-9]{1,8}")) extension = "img";
-                            file = java.io.File.createTempFile("snav-", "." + extension, directory);
-                            try (java.io.OutputStream out = new java.io.FileOutputStream(file)) {
-                                byte[] buffer = new byte[32768]; int count; long total = 0;
-                                while ((count = in.read(buffer)) != -1) {
-                                    total += count;
-                                    if (total > 20L * 1024 * 1024) throw new IOException("Imagem muito grande");
-                                    out.write(buffer, 0, count);
-                                }
-                            }
-                            success = true;
-                        } catch (IOException | RuntimeException ignored) {
-                            if (file != null) file.delete();
-                        }
-                        final java.io.File ready = file;
-                        final boolean complete = success;
-                        new Handler(Looper.getMainLooper()).post(() -> {
-                            MainActivity activity = owner.get();
-                            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-                                if (ready != null) ready.delete(); return;
-                            }
-                            if (!complete) { activity.showFeedback("Não foi possível compartilhar a imagem", null, null); return; }
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard == null) throw new IllegalStateException("Área de transferência indisponível");
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, value));
+            showFeedback(label + " copiado", null, null);
+        } catch (RuntimeException error) { showFeedback("Não foi possível copiar", null, null); }
+    }
+
+    private void shareContextAddress(String value) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, value);
+        try { startActivity(Intent.createChooser(send, "Compartilhar")); }
+        catch (ActivityNotFoundException | SecurityException error) { showFeedback("Nenhum aplicativo disponível para compartilhar", null, null); }
+    }
+
+    private static int contextFetchFlags(boolean privateMode) {
+        return GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS | (privateMode ? GeckoWebExecutor.FETCH_FLAGS_PRIVATE : 0);
+    }
+
+    private void exportContextImage(String url, boolean copy, boolean privateMode, java.util.function.BooleanSupplier valid) {
+        if (!WebContextActions.secure(url) || !valid.getAsBoolean()) return;
+        if (contextImageBusy) { showFeedback("Aguarde a imagem em andamento", null, null); return; }
+        contextImageBusy = true;
+        showFeedback("Obtendo imagem…", null, null);
+        try {
+            WebRequest.Builder request = new WebRequest.Builder(url);
+            if (Dados.getBoolean("do_not_track", false)) request.header("DNT", "1");
+            new GeckoWebExecutor(GeckoEngineController.getRuntime()).fetch(request.build(), contextFetchFlags(privateMode)).accept(response -> {
+                if (!valid.getAsBoolean()) { contextImageBusy = false; closeResponseBody(response); return; }
+                String type = responseHeader(response, "Content-Type");
+                final String mime = type == null ? "" : type.split(";")[0].trim().toLowerCase(Locale.ROOT);
+                if (response == null || response.body == null || !response.isSecure || !WebContextActions.secure(response.uri)
+                    || response.statusCode < 200 || response.statusCode >= 300 || !mime.startsWith("image/")) {
+                    contextImageBusy = false; closeResponseBody(response);
+                    showFeedback("Imagem indisponível: resposta inválida, acesso negado ou redirecionamento não suportado.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); return;
+                }
+                response.setReadTimeoutMillis(30000);
+                try {
+                    downloadExecutor.execute(() -> {
+                        File file = null;
+                        try { file = ContextImageStore.stage(getCacheDir(), response.body, mime, privateMode); }
+                        catch (IOException | RuntimeException ignored) { closeResponseBody(response); }
+                        final File ready = file;
+                        runOnUiThread(() -> {
+                            contextImageBusy = false;
+                            if (!valid.getAsBoolean()) { if (ready != null) ready.delete(); return; }
+                            if (ready == null) { showFeedback("Não foi possível obter a imagem. Verifique o acesso e o espaço disponível (limite de 20 MB).", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); return; }
                             try {
-                                Uri content = androidx.core.content.FileProvider.getUriForFile(app, app.getPackageName() + ".fileprovider", ready);
-                                Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, content)
-                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                send.setClipData(ClipData.newRawUri("Imagem", content));
-                                activity.startActivity(Intent.createChooser(send, "Compartilhar imagem"));
-                            } catch (IllegalArgumentException | ActivityNotFoundException e) {
-                                ready.delete(); activity.showFeedback("Não foi possível compartilhar a imagem", null, null);
-                            }
+                                Uri content = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", ready);
+                                if (copy) {
+                                    ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                                    if (clipboard == null) throw new IllegalStateException("Área de transferência indisponível");
+                                    clipboard.setPrimaryClip(ClipData.newUri(getContentResolver(), "Imagem", content));
+                                    showFeedback("Imagem copiada", null, null);
+                                } else {
+                                    Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, content)
+                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    send.setClipData(ClipData.newRawUri("Imagem", content));
+                                    startActivity(Intent.createChooser(send, "Compartilhar imagem"));
+                                }
+                                if (privateMode) privateImageExports.add(ready);
+                            } catch (RuntimeException error) { ready.delete(); showFeedback("Não foi possível copiar ou compartilhar a imagem", null, null); }
                         });
-                    }, "SnavImageShare").start();
-                }, error -> { if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível compartilhar a imagem", null, null); });
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            showFeedback("Não foi possível compartilhar a imagem", null, null);
-        }
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException error) { contextImageBusy = false; closeResponseBody(response); }
+            }, error -> {
+                contextImageBusy = false;
+                if (valid.getAsBoolean()) showFeedback("Não foi possível acessar a imagem", null, null);
+            });
+        } catch (RuntimeException error) { contextImageBusy = false; showFeedback("Não foi possível acessar a imagem", null, null); }
     }
 
     private void installSelectionActions(GeckoSession targetSession) {
         if (targetSession == null) return;
         targetSession.setSelectionActionDelegate(new org.mozilla.geckoview.BasicSelectionActionDelegate(this) {
             private static final int SEARCH = 0x534e41;
+            private static final int SHARE_TEXT = 0x534e42;
+            private java.util.function.BooleanSupplier selectionValid = () -> false;
+            @Override public void onShowActionRequest(GeckoSession session, GeckoSession.SelectionActionDelegate.Selection selection) {
+                if (geckoEngine == null || session != geckoEngine.getSession() || !activityResumed || activePanel != null) return;
+                selectionValid = contextValidity(session);
+                // External process-text actions are not governed by Gecko's password guard.
+                enableExternalActions((selection.flags & GeckoSession.SelectionActionDelegate.FLAG_IS_PASSWORD) == 0);
+                super.onShowActionRequest(session, selection);
+            }
             @Override public boolean onPrepareActionMode(android.view.ActionMode mode, android.view.Menu menu) {
                 boolean changed = super.onPrepareActionMode(mode, menu);
                 boolean canSearch = mSelection != null && !mSelection.text.trim().isEmpty()
+                    && mSelection.availableActions.contains(GeckoSession.SelectionActionDelegate.ACTION_COPY)
                     && (mSelection.flags & GeckoSession.SelectionActionDelegate.FLAG_IS_PASSWORD) == 0;
+                if (canSearch && menu.findItem(SHARE_TEXT) == null) { menu.add(0, SHARE_TEXT, 999, "Compartilhar texto"); changed = true; }
+                if (!canSearch && menu.findItem(SHARE_TEXT) != null) { menu.removeItem(SHARE_TEXT); changed = true; }
                 if (canSearch && menu.findItem(SEARCH) == null) { menu.add(0, SEARCH, 1000, "Pesquisar"); changed = true; }
                 if (!canSearch && menu.findItem(SEARCH) != null) { menu.removeItem(SEARCH); changed = true; }
                 return changed;
             }
             @Override public boolean onActionItemClicked(android.view.ActionMode mode, android.view.MenuItem item) {
+                if (!selectionValid.getAsBoolean()) { mode.finish(); return true; }
+                if (item.getItemId() == SHARE_TEXT) {
+                    if (mSelection != null && mSelection.availableActions.contains(GeckoSession.SelectionActionDelegate.ACTION_COPY)
+                        && (mSelection.flags & GeckoSession.SelectionActionDelegate.FLAG_IS_PASSWORD) == 0) {
+                        String text = mSelection.text;
+                        mode.finish();
+                        shareContextAddress(text);
+                    }
+                    return true;
+                }
                 if (item.getItemId() == SEARCH) {
-                    if (mSelection != null && (mSelection.flags & GeckoSession.SelectionActionDelegate.FLAG_IS_PASSWORD) == 0) {
+                    if (mSelection != null && mSelection.availableActions.contains(GeckoSession.SelectionActionDelegate.ACTION_COPY)
+                        && (mSelection.flags & GeckoSession.SelectionActionDelegate.FLAG_IS_PASSWORD) == 0) {
                         String query = mSelection.text;
                         mode.finish();
                         loadUrlWithPrivacyHeaders(buildSearchUrl(query));
@@ -2935,22 +3032,31 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     GeckoSession session,
                     TranslationsController.SessionTranslation.TranslationState state
                 ) {
-                    if (state != null && state.detectedLanguages != null
-                        && state.detectedLanguages.docLangTag != null) {
-                        String lang = state.detectedLanguages.docLangTag;
-                        if (geckoEngine != null) {
-                            geckoEngine.setDetectedLanguage(session, lang);
-                            if (session == geckoEngine.getSession()) {
-                                detectedPageLanguage = lang;
-                            }
-                        }
-                    }
+                    final long epoch = translationDocumentEpoch;
+                    runOnUiThread(() -> {
+                        if (epoch != translationDocumentEpoch || isFinishing() || isDestroyed() || geckoEngine == null || !geckoEngine.ownsSession(session)) return;
+                        String lang = state == null || state.detectedLanguages == null ? null : state.detectedLanguages.docLangTag;
+                        geckoEngine.setDetectedLanguage(session, lang);
+                        if (session == geckoEngine.getSession()) detectedPageLanguage = lang;
+                        if (translationOffers != null) translationOffers.stateChanged(session, geckoEngine.getCurrentUri(session), state);
+                    });
                 }
+                @Override public void onOfferTranslate(GeckoSession session) { offerTranslation(session); }
+                @Override public void onExpectedTranslate(GeckoSession session) { offerTranslation(session); }
             });
+    }
+
+    private void offerTranslation(GeckoSession source) {
+        final long epoch = translationDocumentEpoch;
+        runOnUiThread(() -> {
+            if (epoch == translationDocumentEpoch && !isFinishing() && !isDestroyed() && geckoEngine != null && geckoEngine.ownsSession(source)
+                && translationOffers != null) translationOffers.offered(source, geckoEngine.getCurrentUri(source));
+        });
     }
 
     private void disposeTabSessionDelegates(GeckoSession targetSession) {
         if (targetSession == null) return;
+        if (translationOffers != null) translationOffers.detach(targetSession);
         if (geckoPrompts != null) geckoPrompts.detachSession(targetSession);
         if (extensionManager != null) extensionManager.detachSession(targetSession);
         targetSession.setPermissionDelegate(null);
@@ -2959,28 +3065,34 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void downloadShortcut(final String url) {
-        if (!isSecureOrigin(url)) return;
-        showSnavDecisionSheet("Baixar link?", "O site receberá uma solicitação para baixar este endereço",
+        downloadShortcut(url, isPrivateTab(), () -> !isFinishing() && !isDestroyed());
+    }
+
+    private void downloadShortcut(final String url, final boolean privateMode, final java.util.function.BooleanSupplier valid) {
+        if (!WebContextActions.secure(url) || !valid.getAsBoolean()) return;
+        showSnavDecisionSheet("Baixar link?", "O site receberá uma solicitação para baixar este endereço." + (privateMode ? " O arquivo salvo ficará fora da aba privada, na pasta Downloads." : ""),
             "Continuar", "Cancelar", new Runnable() {
                 @Override public void run() {
+                    if (!valid.getAsBoolean()) return;
+                    showFeedback("Solicitando arquivo…", null, null);
                     try {
                         WebRequest.Builder builder = new WebRequest.Builder(url);
                         if (Dados.getBoolean("do_not_track", false)) builder.header("DNT", "1");
                         new GeckoWebExecutor(GeckoEngineController.getRuntime())
-                            .fetch(builder.build(), GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS).accept(
+                            .fetch(builder.build(), contextFetchFlags(privateMode)).accept(
                                 new GeckoResult.Consumer<WebResponse>() {
                                     @Override public void accept(WebResponse response) {
-                                        if (isFinishing() || isDestroyed()) { closeResponseBody(response); return; }
+                                        if (!valid.getAsBoolean()) { closeResponseBody(response); return; }
                                         handleGeckoDownload(response);
                                     }
                                 }, new GeckoResult.Consumer<Throwable>() {
                                     @Override public void accept(Throwable error) {
                                         if (!isFinishing() && !isDestroyed())
-                                            Toast.makeText(MainActivity.this, "Não foi possível baixar o link", Toast.LENGTH_LONG).show();
+                                            showFeedback("Não foi possível baixar o link", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                                     }
                                 });
                     } catch (IllegalArgumentException | IllegalStateException error) {
-                        Toast.makeText(MainActivity.this, "Não foi possível baixar o link", Toast.LENGTH_LONG).show();
+                        showFeedback("Não foi possível baixar o link", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                     }
                 }
             }, null);
@@ -2989,6 +3101,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     // Request only the visited origin's conventional icon, without cookies or redirects.
     // A Material symbol remains visible when a site has no decodable icon.
     private void bindFavicon(final ImageView image, String pageUrl) {
+        for (BrowserTab tab : browserTabs) if (tab.privateMode && java.util.Objects.equals(tab.url, pageUrl)) return;
         if (!isSecureOrigin(pageUrl)) return;
         Uri page = Uri.parse(pageUrl);
         final String iconUrl = new Uri.Builder().scheme("https").encodedAuthority(page.getEncodedAuthority()).path("/favicon.ico").build().toString();
@@ -3079,8 +3192,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 String url = item.optString("url", "");
                 if (!url.isEmpty() && !url.equals("about:blank")
                     && !url.startsWith("https://")) continue;
-                browserTabs.add(new BrowserTab(item.optString("title", "Nova aba"),
-                    url.isEmpty() ? null : url, null));
+                BrowserTab tab = new BrowserTab(item.optString("title", "Nova aba"),
+                    url.isEmpty() ? null : url, null);
+                tab.desktopMode = item.optBoolean("desktop_mode", false);
+                browserTabs.add(tab);
             }
             if (!browserTabs.isEmpty()) activeBrowserTab = Math.max(0,
                 Math.min(Dados.getInt("browser_active_tab_v1", 0), browserTabs.size() - 1));
@@ -3093,21 +3208,42 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void persistBrowserTabs() {
         if (Dados == null || browserTabs.isEmpty()) return;
         JSONArray saved = new JSONArray();
-        for (BrowserTab tab : browserTabs) {
+        int savedActive = 0;
+        for (int i = 0; i < browserTabs.size(); i++) {
+            BrowserTab tab = browserTabs.get(i);
+            if (tab.privateMode) continue;
+            if (i == activeBrowserTab) savedActive = saved.length();
             JSONObject item = new JSONObject();
             try {
                 item.put("title", tab.title == null ? "Nova aba" : tab.title);
                 item.put("url", tab.url == null ? "" : tab.url);
+                item.put("desktop_mode", tab.desktopMode);
                 saved.put(item);
             } catch (JSONException ignored) {}
         }
         Dados.edit().putString("browser_tabs_v1", saved.toString())
-            .putInt("browser_active_tab_v1", activeBrowserTab).apply();
+            .putInt("browser_active_tab_v1", savedActive).apply();
     }
 
     private Runnable activeTabsRefreshCallback;
 
+    private boolean isPrivateTab() {
+        return activeBrowserTab >= 0 && activeBrowserTab < browserTabs.size() && browserTabs.get(activeBrowserTab).privateMode;
+    }
+
+    private void syncPrivateWindow() {
+        boolean anyPrivate = false;
+        for (BrowserTab tab : browserTabs) if (tab.privateMode) { anyPrivate = true; break; }
+        if (anyPrivate) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        else {
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            for (File file : new ArrayList<>(privateImageExports)) file.delete();
+            privateImageExports.clear();
+        }
+    }
+
     private void updateTabCounter() {
+        syncPrivateWindow();
         int count = Math.max(1, browserTabs.size());
         String countText = String.valueOf(count);
         String description = count == 1
@@ -3177,7 +3313,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         LinearLayout tools = findViewById(R.id.linear33);
         LinearLayout privacy = findViewById(R.id.tools_privacy);
         if (tools == null || privacy == null) return;
-        openToolDestinationPanel(tools, privacy, "Privacidade e conteúdo");
+        openToolDestinationPanel(tools, privacy, "Privacidade");
     }
 
     private void dismissHomeSearchKeyboard() {
@@ -3218,6 +3354,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void captureActiveTabThumbnail(final Runnable onUpdated) {
         if (activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()) return;
         final BrowserTab tab = browserTabs.get(activeBrowserTab);
+        if (tab.privateMode) { tab.thumbnail = null; return; }
         if (!hasPageForActions() || readerMode || geckoView == null
             || geckoView.getWidth() <= 0 || geckoView.getHeight() <= 0) {
             if (tab.url == null || "about:blank".equals(tab.url)) tab.thumbnail = null;
@@ -3256,6 +3393,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void switchBrowserTab(int index) {
+        dismissWebContextMenu();
         if (geckoEngine == null || index < 0 || index >= browserTabs.size()) return;
         if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         if (index == activeBrowserTab) {
@@ -3276,10 +3414,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (geckoEngine == null || target == null) return;
         boolean newlyCreatedSession = false;
         if (target.geckoSession == null || !geckoEngine.ownsSession(target.geckoSession)) {
-            target.geckoSession = geckoEngine.createTabSession();
+            target.geckoSession = geckoEngine.createTabSession(target.privateMode);
             newlyCreatedSession = true;
         }
         geckoEngine.selectSession(target.geckoSession);
+        geckoEngine.setDesktopMode(target.desktopMode);
+        clearTransientPermissionConsent();
         if (geckoPrompts != null) geckoPrompts.setActiveSession(target.geckoSession);
         if (extensionManager != null) extensionManager.setActiveSession(target.geckoSession);
 
@@ -3319,6 +3459,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         updateTabCounter();
         persistBrowserTabs();
         showScreen(isBlank ? 1 : 2);
+        if (!isBlank && geckoEngine.needsContentRecovery(target.geckoSession)) showContentRecovery();
         if (!isBlank && !pageLoading && !currentPageReaderable) {
             scheduleReaderabilityCheck();
         }
@@ -3326,9 +3467,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void createBrowserTab() { createBrowserTab(null); }
 
-    private void createBrowserTab(String url) {
-        if (browserTabs.size() >= 12) { Toast.makeText(this, "Você pode abrir até 12 abas", Toast.LENGTH_SHORT).show(); return; }
-        browserTabs.add(new BrowserTab("Nova aba", url, null));
+    private void createBrowserTab(String url) { createBrowserTab(url, isPrivateTab()); }
+
+    private void createBrowserTab(String url, boolean privateMode) {
+        if (browserTabs.size() >= 12) { showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT); return; }
+        BrowserTab created = new BrowserTab(privateMode ? "Aba privada" : "Nova aba", url, null);
+        created.privateMode = privateMode;
+        browserTabs.add(created);
         updateTabCounter();
         int next = browserTabs.size() - 1;
         switchBrowserTab(next);
@@ -3352,10 +3497,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             only.state = null;
             only.thumbnail = null;
             only.readerable = false;
+            only.desktopMode = false;
+            only.privateMode = false;
             currentPageTitle = null;
             activeBrowserTab = 0;
             if (geckoEngine != null) {
                 only.geckoSession = geckoEngine.replaceActiveWithFreshSession();
+                clearTransientPermissionConsent();
                 if (geckoPrompts != null) geckoPrompts.setActiveSession(only.geckoSession);
                 if (extensionManager != null) extensionManager.setActiveSession(only.geckoSession);
             }
@@ -3415,6 +3563,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         freshTab.geckoSession = freshSession;
         browserTabs.add(freshTab);
         if (freshSession != null) {
+            clearTransientPermissionConsent();
             if (geckoPrompts != null) geckoPrompts.setActiveSession(freshSession);
             if (extensionManager != null) extensionManager.setActiveSession(freshSession);
         }
@@ -3449,7 +3598,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private void showMenuBottomSheet() {
         if (isFinishing() || isDestroyed()) return;
         if (activeMenuSheet != null && activeMenuSheet.isShowing()) activeMenuSheet.dismiss();
-        final BottomSheetDialog sheet = new BottomSheetDialog(this);
+        final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
         activeMenuSheet = sheet;
         sheet.setOnDismissListener(dialog -> {
             if (activeMenuSheet == sheet) activeMenuSheet = null;
@@ -3529,7 +3678,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
                     if (browserLibraryStore.addBookmark(currentPageTitle, currentUrl))
                         showFeedback("Salvo nos favoritos", null, null);
-                    else Toast.makeText(MainActivity.this, "Não foi possível salvar nos favoritos", Toast.LENGTH_SHORT).show();
+                    else showFeedback("Não foi possível salvar nos favoritos", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                 });
             addMenuCardDivider(pageCard, dividerColor);
             addMenuCardRow(pageCard, R.drawable.ic_site_info_round, "Informações do site", null,
@@ -3546,6 +3695,54 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     sheet.dismiss();
                     if (hasPageForActions()) showReaderOptionsBottomSheet();
                 });
+            addMenuCardDivider(pageCard, dividerColor);
+
+            final BrowserTab currentTab = browserTabs.isEmpty() ? null : browserTabs.get(activeBrowserTab);
+            final GeckoSession currentSession = geckoEngine == null ? null : geckoEngine.getSession();
+            LinearLayout desktopRow = new LinearLayout(this);
+            desktopRow.setOrientation(LinearLayout.HORIZONTAL);
+            desktopRow.setGravity(Gravity.CENTER_VERTICAL);
+            desktopRow.setMinimumHeight(dp(52));
+            desktopRow.setPadding(dp(16), dp(2), dp(16), dp(2));
+            ImageView desktopIcon = new ImageView(this);
+            desktopIcon.setImageResource(R.drawable.ms_desktop_windows);
+            desktopIcon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+            desktopIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            desktopRow.addView(desktopIcon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            MaterialSwitch desktopSwitch = new MaterialSwitch(this);
+            desktopSwitch.setText("Site de computador");
+            desktopSwitch.setTextSize(15);
+            desktopSwitch.setTextColor(onSurfaceColor);
+            desktopSwitch.setMinHeight(dp(48));
+            desktopSwitch.setChecked(currentTab != null && currentTab.desktopMode);
+            desktopSwitch.setEnabled(pageAvailable && currentTab != null && currentSession != null);
+            if (!desktopSwitch.isEnabled()) {
+                desktopRow.setAlpha(0.38f);
+                desktopSwitch.setContentDescription("Site de computador. Abra uma página para usar esta ação");
+            }
+            LinearLayout.LayoutParams desktopParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            desktopParams.setMarginStart(dp(16));
+            desktopRow.addView(desktopSwitch, desktopParams);
+            pageCard.addView(desktopRow, new LinearLayout.LayoutParams(-1, -2));
+            desktopSwitch.setOnCheckedChangeListener((button, checked) -> {
+                if (!hasPageForActions() || geckoEngine == null || currentUrl == null
+                    || currentSession != geckoEngine.getSession() || browserTabs.isEmpty()
+                    || activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()
+                    || currentTab != browserTabs.get(activeBrowserTab)
+                    || !currentUrl.equals(geckoEngine.getCurrentUri())) {
+                    // Ignore a stale menu instead of changing the wrong tab or page.
+                    button.setOnCheckedChangeListener(null);
+                    button.setChecked(currentTab != null && currentTab.desktopMode);
+                    sheet.dismiss();
+                    return;
+                }
+                currentTab.desktopMode = checked;
+                geckoEngine.setDesktopMode(checked);
+                persistBrowserTabs();
+                sheet.dismiss();
+                // Fetch the version for the new user agent even when a site omits Vary.
+                geckoEngine.reloadBypassingCache();
+            });
             addMenuCardDivider(pageCard, dividerColor);
 
             final int enabledExtCount = extensionManager == null ? 0 : extensionManager.enabledCount();
@@ -3571,7 +3768,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 final ImageView[] leadingHolder = new ImageView[1];
                 LinearLayout extRow = createMenuCardRowView(
                     R.drawable.ms_extension, extItem.title, extItem.subtitle, null, false,
-                    extItem.hasAction ? R.drawable.ms_open_in_browser : R.drawable.ms_tune,
+                    extItem.hasAction ? R.drawable.ms_bolt : R.drawable.ms_settings,
                     true, onSurfaceColor, onSurfaceVariantColor,
                     primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, null, leadingHolder);
                 extRow.setOnClickListener(v -> {
@@ -3605,7 +3802,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             manageExtLabel.setEllipsize(TextUtils.TruncateAt.END);
             manageExtensionsRow.addView(manageExtLabel, new LinearLayout.LayoutParams(0, -2, 1f));
             ImageView manageExtTrailing = new ImageView(this);
-            manageExtTrailing.setImageResource(R.drawable.ms_tune);
+            manageExtTrailing.setImageResource(R.drawable.ms_settings);
             manageExtTrailing.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
             manageExtTrailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             LinearLayout.LayoutParams manageTrailingParams = new LinearLayout.LayoutParams(dp(22), dp(22));
@@ -3669,11 +3866,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     if (!hasPageForActions() || currentUrl == null || !currentUrl.equals(geckoEngine.getCurrentUri())) return;
                     if (alreadyPinned) browserLibraryStore.unpin(currentUrl);
                     else if (!browserLibraryStore.pin(currentPageTitle, currentUrl)) {
-                        Toast.makeText(MainActivity.this, "Fixe até 4 páginas", Toast.LENGTH_SHORT).show();
+                        showFeedback("Fixe até 4 páginas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                         return;
                     }
                     refreshHomeShortcuts();
-                    Toast.makeText(MainActivity.this, alreadyPinned ? "Página desafixada" : "Página fixada", Toast.LENGTH_SHORT).show();
+                    showFeedback(alreadyPinned ? "Página desafixada" : "Página fixada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                 });
             addMenuCardDivider(maisExpanded, dividerColor);
             addMenuCardRow(maisExpanded, R.drawable.ms_open_in_browser, "Abrir em outro navegador", null,
@@ -3687,7 +3884,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
                         new ComponentName[] { getComponentName() });
                     try { startActivity(chooser); }
-                    catch (ActivityNotFoundException error) { Toast.makeText(MainActivity.this, "Nenhum navegador disponível", Toast.LENGTH_SHORT).show(); }
+                    catch (ActivityNotFoundException error) { showFeedback("Nenhum navegador disponível", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT); }
                 });
             pageCard.addView(maisExpanded, new LinearLayout.LayoutParams(-1, -2));
 
@@ -3736,14 +3933,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             });
 
         LinearLayout settingsCard = addMenuGroupCard(root, cardSurfaceColor, 0);
-        addMenuCardRow(settingsCard, R.drawable.ms_add_box, "Configurar atalhos", null,
-            null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
-            primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
-                sheet.dismiss();
-                showShortcutMenu(null, false);
-            });
-        addMenuCardDivider(settingsCard, dividerColor);
-        addMenuCardRow(settingsCard, R.drawable.ms_build, "Ferramentas", null,
+        if (!browserVisible) {
+            addMenuCardRow(settingsCard, R.drawable.ms_edit_square, "Configurar atalhos", null,
+                null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
+                primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
+                    sheet.dismiss();
+                    showShortcutMenu(null, false);
+                });
+            addMenuCardDivider(settingsCard, dividerColor);
+        }
+        addMenuCardRow(settingsCard, R.drawable.ms_settings, "Configurações", null,
             null, false, 0, true, onSurfaceColor, onSurfaceVariantColor,
             primaryContainerColor, onPrimaryContainerColor, inactiveBadgeColor, () -> {
                 sheet.dismiss();
@@ -4025,12 +4224,197 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         if (params.width != width) { params.width = width; view.setLayoutParams(params); }
     }
 
+    private void setupSettingsSearch() {
+        settingsSearch = new SettingsSearchController(this, findViewById(R.id.settings_search_bar),
+            findViewById(R.id.settings_search_view), findViewById(R.id.settings_search_results), this::settingsSearchEntries);
+    }
+
+    private List<SettingsSearchController.Entry> settingsSearchEntries() {
+        List<SettingsSearchController.Entry> entries = new ArrayList<>();
+        LinearLayout parent = findViewById(R.id.linear33);
+        if (parent == null || isFinishing() || isDestroyed()) return entries;
+        for (java.util.Map.Entry<String, LinearLayout> destination : settingsCategories.entrySet()) {
+            LinearLayout contents = destination.getValue();
+            String title = destination.getKey();
+            entries.add(new SettingsSearchController.Entry(title, "Configurações", "",
+                () -> openToolDestinationPanel(parent, contents, title)));
+            collectSettingsSearchEntries(contents, title, "", entries, target -> {
+                openToolDestinationPanel(parent, contents, title);
+                focusSettingSearchResult(target);
+            }, true);
+        }
+        collectSettingsSearchEntries(parent, "Configurações", "", entries, this::focusSettingSearchResult, true);
+        java.util.LinkedHashMap<String, SettingsSearchController.Entry> unique = new java.util.LinkedHashMap<>();
+        for (SettingsSearchController.Entry entry : entries) unique.putIfAbsent(entry.title, entry);
+        return new ArrayList<>(unique.values());
+    }
+
+    private void collectSettingsSearchEntries(View view, String section, String context,
+            List<SettingsSearchController.Entry> entries, java.util.function.Consumer<View> navigate, boolean root) {
+        if (view == null || (!root && view.getVisibility() != View.VISIBLE)) return;
+        if (view.getId() == R.id.settings_toolbar) return;
+        if (view.isEnabled() && (view.hasOnClickListeners() || view instanceof android.widget.CompoundButton)) {
+            ArrayList<String> labels = new ArrayList<>();
+            collectSettingLabels(view, labels);
+            if (!labels.isEmpty()) entries.add(new SettingsSearchController.Entry(labels.get(0), section,
+                context + " " + android.text.TextUtils.join(" ", labels), () -> navigate.accept(view)));
+            return;
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            if (group.getChildCount() > 0 && group.getChildAt(0) instanceof TextView && !group.getChildAt(0).isClickable())
+                context += " " + ((TextView) group.getChildAt(0)).getText();
+            for (int i = 0; i < group.getChildCount(); i++)
+                collectSettingsSearchEntries(group.getChildAt(i), section, context, entries, navigate, false);
+        }
+    }
+
+    private void collectSettingLabels(View view, List<String> labels) {
+        if (view instanceof TextView && ((TextView) view).getText().length() > 0) labels.add(((TextView) view).getText().toString());
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) collectSettingLabels(group.getChildAt(i), labels);
+        }
+    }
+
+    private void focusSettingSearchResult(View target) {
+        target.post(() -> {
+            android.graphics.Rect rectangle = new android.graphics.Rect(0, 0, target.getWidth(), target.getHeight());
+            target.requestRectangleOnScreen(rectangle, false);
+            target.setFocusableInTouchMode(true);
+            target.requestFocus();
+        });
+    }
+
+    private Locale userTranslationLocale() {
+        return getResources().getConfiguration().getLocales().isEmpty() ? Locale.getDefault()
+            : getResources().getConfiguration().getLocales().get(0);
+    }
+
+    private void refreshTranslationOffer() {
+        if (translationOffers == null || geckoEngine == null || isDestroyed()) return;
+        translationOffers.sync(geckoEngine.getSession(), geckoEngine.getCurrentUri(),
+            !isPrivateTab() && activityResumed && activePanel == null && tela2.getVisibility() == View.VISIBLE
+                && !isSearchScreenVisible() && !isInBrowserFullScreenOrPip()
+                && !readerMode && !readerModePending && hasUsablePage());
+    }
+
+    private void setupTranslationOffers() {
+        translationOffers = new TranslationOfferController(this, findViewById(R.id.translation_offer_host), Dados,
+            this::userTranslationLocale, new TranslationOfferController.Backend() {
+                @Override public void languages(java.util.function.Consumer<TranslationsController.RuntimeTranslation.TranslationSupport> success, Runnable failure) {
+                    ensureTranslationThread();
+                    translationHandler.post(() -> TranslationsController.RuntimeTranslation.listSupportedLanguages().accept(
+                        result -> runOnUiThread(() -> success.accept(result)), error -> runOnUiThread(failure)));
+                }
+                @Override public void translate(GeckoSession source, String from, String to, java.util.function.BooleanSupplier valid, Runnable success, Runnable failure) {
+                    ensureTranslationThread();
+                    translationHandler.post(() -> {
+                        if (!valid.getAsBoolean()) return;
+                        try {
+                            source.getSessionTranslation().translate(from, to,
+                                new TranslationsController.SessionTranslation.TranslationOptions.Builder().downloadModel(true).build()).accept(
+                                    result -> runOnUiThread(success), error -> runOnUiThread(failure));
+                        } catch (RuntimeException error) { runOnUiThread(failure); }
+                    });
+                }
+            });
+    }
+
     private void setupToolDestinations() {
         LinearLayout tools = findViewById(R.id.linear33);
-        addToolDestination(tools, findViewById(R.id.tools_appearance), "Aparência");
-        addToolDestination(tools, findViewById(R.id.tools_privacy), "Privacidade e conteúdo");
-        findViewById(R.id.button_default_browser).setOnClickListener(v -> requestDefaultBrowser());
+        LinearLayout appearance = findViewById(R.id.tools_appearance);
+        LinearLayout privacy = findViewById(R.id.tools_privacy);
+        View defaultBrowser = findViewById(R.id.button_default_browser);
+        View defaultStatus = findViewById(R.id.default_browser_status);
+        View extensions = findViewById(R.id.button_extensions);
+        for (View retained : new View[]{appearance, privacy, defaultBrowser, defaultStatus, extensions})
+            ((android.view.ViewGroup) retained.getParent()).removeView(retained);
+        tools.removeAllViews();
+
+        LinearLayout general = addSettingsCategory(tools, "Geral", "Navegador padrão e página inicial", R.drawable.ms_home, null);
+        general.addView(defaultBrowser); general.addView(defaultStatus);
+        addPreferenceRow(general, R.drawable.ms_home, "Página inicial", "A tela inicial do Snav reúne pesquisa e atalhos. Configure os atalhos na própria tela inicial.", null);
+        addSettingsCategory(tools, "Aparência", "Escurecimento e cores do dispositivo", R.drawable.ms_palette, appearance);
+        View searchPreference = createPreferenceRow(R.drawable.ms_search, "Pesquisa",
+            "Mecanismo padrão: " + SearchEngine.fromId(Dados.getString(SearchEngine.PREFERENCE, "google")).label, this::chooseSearchEngine);
+        searchEngineSummary = searchPreference.findViewWithTag("preference_summary");
+        tools.addView(searchPreference, new LinearLayout.LayoutParams(-1, -2));
+        addSettingsCategory(tools, "Privacidade", "Rastreamento, cookies e dados de navegação", R.drawable.ms_visibility_off, privacy);
+        addPreferenceRow(privacy, R.drawable.ms_web, "Cookies", "Cookies próprios são permitidos; o Gecko isola cookies de outros sites para reduzir rastreamento.", null);
+        LinearLayout security = addSettingsCategory(tools, "Segurança", "Proteções e permissões de sites", R.drawable.ms_shield, null);
+        addPreferenceRow(security, R.drawable.ms_shield, "Conexões HTTPS", "Conexões HTTP e certificados inválidos não podem ser ignorados.", null);
+        LinearLayout permissions = (LinearLayout) privacy.findViewWithTag("snav_permissions");
+        privacy.removeView(permissions);
+        security.addView(permissions);
+        tools.addView(createNavigationPreferenceRow(R.drawable.ms_download, "Downloads", "Gerenciar arquivos baixados e armazenamento", this::showDownloadsBottomSheet), new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout notifications = addSettingsCategory(tools, "Notificações", "Solicitações de notificações dos sites", R.drawable.ms_notifications, null);
+        // Move the existing, persisted gate. It does not grant site or Android consent.
+        for (int i = permissions.getChildCount() - 1; i >= 0; i--) {
+            View child = permissions.getChildAt(i);
+            if ("allow_site_notifications".equals(child.getTag())) {
+                permissions.removeView(child); notifications.addView(child);
+            }
+        }
+        addPreferenceRow(notifications, R.drawable.ms_info, "Consentimento por site", "Ativar solicitações não concede notificações automaticamente. Cada site ainda exige confirmação e permissão do Android.", null);
+        LinearLayout advanced = addSettingsCategory(tools, "Avançado", "JavaScript, extensões e diagnóstico", R.drawable.ms_build, null);
+        View javascript = privacy.findViewById(R.id.linear_JavaScript);
+        privacy.removeView(javascript); advanced.addView(javascript);
+        advanced.addView(extensions);
+        LinearLayout about = addSettingsCategory(tools, "Sobre o Snav", "Versão, informações e créditos", R.drawable.ms_info, null);
+        String version;
+        try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException error) { version = "Indisponível"; }
+        addPreferenceRow(about, R.drawable.ms_info, "Snav Browser", "Versão " + version, null);
+        addPreferenceRow(about, R.drawable.ms_web, "GeckoView", "Motor de navegação da Mozilla · licenças dos componentes em seus respectivos projetos.", null);
+        addPreferenceRow(about, R.drawable.ms_palette, "Material Components e Material Symbols", "Componentes e ícones do Google · Apache License 2.0.", null);
+        defaultBrowser.setOnClickListener(v -> requestDefaultBrowser());
         updateDefaultBrowserStatus();
+        normalizeSettingsControls(appearance);
+        normalizeSettingsControls(privacy);
+        normalizeSettingsControls(security);
+        normalizeSettingsControls(notifications);
+        normalizeSettingsControls(advanced);
+    }
+
+    private LinearLayout addSettingsCategory(LinearLayout tools, String title, String summary, int icon, LinearLayout contents) {
+        if (contents == null) {
+            contents = new LinearLayout(this);
+            contents.setOrientation(LinearLayout.VERTICAL);
+        }
+        contents.setVisibility(View.GONE);
+        tools.addView(contents, new LinearLayout.LayoutParams(-1, -2));
+        settingsCategories.put(title, contents);
+        addToolDestination(tools, contents, title, summary, icon, tools);
+        return contents;
+    }
+
+    private void normalizeSettingsControls(View view) {
+        android.view.ViewGroup.LayoutParams params = view.getLayoutParams();
+        if (view.isClickable()) {
+            view.setMinimumHeight(Math.max(view.getMinimumHeight(), dp(56)));
+            if (params != null && params.height > 0) { params.height = -2; view.setLayoutParams(params); }
+        }
+        if (params != null && params.height > 0 && view instanceof android.view.ViewGroup) {
+            params.height = -2; view.setLayoutParams(params);
+        }
+        if (view instanceof MaterialSwitch) {
+            MaterialSwitch toggle = (MaterialSwitch) view;
+            toggle.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge);
+            toggle.setMinHeight(dp(56));
+            if (params != null) { params.height = -2; view.setLayoutParams(params); }
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) normalizeSettingsControls(group.getChildAt(i));
+        }
+    }
+
+    private void hideSettingHeading(LinearLayout parent, View contents) {
+        int index = parent.indexOfChild(contents);
+        if (index > 0 && parent.getChildAt(index - 1) instanceof TextView) {
+            parent.getChildAt(index - 1).setVisibility(View.GONE);
+        }
     }
 
     private boolean isDefaultBrowser() {
@@ -4070,23 +4454,129 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             // Android 8/9 and devices without the browser role use system settings.
             startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
         } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(this, "Abra as configurações do Android para escolher o navegador padrão.", Toast.LENGTH_LONG).show();
+            showFeedback("Abra as configurações do Android para escolher o navegador padrão.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
         }
     }
 
-    private void addToolDestination(LinearLayout parent, LinearLayout contents, String title) {
+    private void addToolDestination(LinearLayout parent, LinearLayout contents, String title,
+                                    String summary, int icon, LinearLayout group) {
         int index = parent.indexOfChild(contents);
         if (index < 0) return;
-        View oldHeading = index > 0 ? parent.getChildAt(index - 1) : null;
-        if (oldHeading instanceof TextView) oldHeading.setVisibility(View.GONE);
+        hideSettingHeading(parent, contents);
         contents.setVisibility(View.GONE);
-        MaterialButton button = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        button.setText(title);
-        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        button.setMinHeight(dp(56));
-        button.setStrokeWidth(0);
-        parent.addView(button, index);
-        button.setOnClickListener(v -> openToolDestinationPanel(parent, contents, title));
+        View row = createNavigationPreferenceRow(icon, title, summary,
+            () -> openToolDestinationPanel(parent, contents, title));
+        group.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    /** Flat MD3 list item. A null action is informational, never a fake setting. */
+    View createPreferenceRow(int icon, String title, String summary, Runnable action) {
+        return createPreferenceRow(icon, title, summary, action, null);
+    }
+
+    View createPreferenceRow(int icon, String title, String summary, Runnable action, ImageView[] leadingOut) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(summary == null ? 56 : 72));
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        if (icon != 0) {
+            ImageView leading = new ImageView(this);
+            leading.setImageResource(icon);
+            leading.setImageTintList(ColorStateList.valueOf(themeColor(
+                com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant)));
+            leading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(24), dp(24));
+            iconParams.setMarginEnd(dp(16));
+            row.addView(leading, iconParams);
+            if (leadingOut != null && leadingOut.length > 0) leadingOut[0] = leading;
+        }
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        TextView headline = new com.google.android.material.textview.MaterialTextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(headline,
+            com.google.android.material.R.style.TextAppearance_Material3_BodyLarge);
+        headline.setText(title);
+        headline.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+        labels.addView(headline, new LinearLayout.LayoutParams(-1, -2));
+        if (summary != null) {
+            TextView supporting = new com.google.android.material.textview.MaterialTextView(this);
+            androidx.core.widget.TextViewCompat.setTextAppearance(supporting,
+                com.google.android.material.R.style.TextAppearance_Material3_BodyMedium);
+            supporting.setTag("preference_summary");
+            supporting.setText(summary);
+            supporting.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant,
+                R.color.snav_on_surface_variant));
+            labels.addView(supporting, new LinearLayout.LayoutParams(-1, -2));
+        }
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (action != null) {
+            applyMenuRowRipple(row);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> action.run());
+
+        }
+        return row;
+    }
+
+    private View createNavigationPreferenceRow(int icon, String title, String summary, Runnable action) {
+        LinearLayout row = (LinearLayout) createPreferenceRow(icon, title, summary, action);
+            ImageView trailing = new ImageView(this);
+            trailing.setImageResource(R.drawable.ms_arrow_forward);
+            trailing.setImageTintList(ColorStateList.valueOf(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant)));
+            trailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams trailingParams = new LinearLayout.LayoutParams(dp(24), dp(24));
+            trailingParams.setMarginStart(dp(16));
+            row.addView(trailing, trailingParams);
+        return row;
+    }
+
+    void addPreferenceRow(LinearLayout parent, int icon, String title, String summary, Runnable action) {
+        parent.addView(createPreferenceRow(icon, title, summary, action), new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    void addPreferenceHeading(LinearLayout parent, String title) {
+        TextView heading = new TextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(heading,
+            com.google.android.material.R.style.TextAppearance_Material3_TitleSmall);
+        heading.setText(title);
+        heading.setTextColor(themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_accent));
+        heading.setPadding(dp(16), dp(24), dp(16), dp(8));
+        androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
+        parent.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    View createEmptyState(int icon, String title, String summary) {
+        LinearLayout empty = new LinearLayout(this);
+        empty.setOrientation(LinearLayout.VERTICAL);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(dp(24), dp(32), dp(24), dp(32));
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setImageTintList(ColorStateList.valueOf(themeColor(
+            com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant)));
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        empty.addView(image, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView headline = new TextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(headline,
+            com.google.android.material.R.style.TextAppearance_Material3_TitleMedium);
+        headline.setText(title);
+        headline.setGravity(Gravity.CENTER);
+        headline.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.topMargin = dp(16);
+        empty.addView(headline, titleParams);
+        TextView supporting = new TextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(supporting,
+            com.google.android.material.R.style.TextAppearance_Material3_BodyMedium);
+        supporting.setText(summary);
+        supporting.setGravity(Gravity.CENTER);
+        supporting.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant,
+            R.color.snav_on_surface_variant));
+        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(-1, -2);
+        summaryParams.topMargin = dp(8);
+        empty.addView(supporting, summaryParams);
+        return empty;
     }
 
     private void openToolDestinationPanel(LinearLayout parent, LinearLayout contents, String title) {
@@ -4100,7 +4590,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         BrowserPanel panel = new BrowserPanel(title);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(false);
-        contents.setPadding(dp(20), dp(12), dp(20), dp(24));
+        contents.setPadding(dp(8), dp(8), dp(8), dp(24));
         scroll.addView(contents, new ScrollView.LayoutParams(-1, -2));
         panel.setContentView(scroll);
         panel.setOnDismissListener(ignored -> {
@@ -4115,7 +4605,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     private BrowserPanel activePanel;
 
     /** A normal in-activity destination, preserving the Gecko session beneath it. */
-    private final class BrowserPanel {
+    final class BrowserPanel {
         final LinearLayout frame = new LinearLayout(MainActivity.this);
         final com.google.android.material.appbar.MaterialToolbar toolbar;
         Runnable onDismiss;
@@ -4130,7 +4620,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             toolbar.setNavigationIconTint(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
             toolbar.setNavigationContentDescription("Voltar");
             toolbar.setNavigationOnClickListener(v -> dismiss());
-            frame.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(56)));
+            toolbar.setMinimumHeight(dp(56));
+            frame.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
         }
         void setContentView(View content) {
             FrameLayout container = new FrameLayout(MainActivity.this);
@@ -4419,7 +4910,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         final Runnable triggerNewTab = () -> {
             overflowOverlay.setVisibility(View.GONE);
             if (browserTabs.size() >= 12) {
-                Toast.makeText(MainActivity.this, "Você pode abrir até 12 abas", Toast.LENGTH_SHORT).show();
+                showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                 return;
             }
             hideKeyboard.run();
@@ -4717,7 +5208,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         final BrowserTab tab = browserTabs.get(tabIndex);
         final boolean isActive = tabIndex == activeBrowserTab;
         final boolean isBlankTab = tab.url == null || tab.url.isEmpty() || "about:blank".equals(tab.url);
-        final String displayTitle = tabDisplayTitle(tab);
+        final String displayTitle = (tab.privateMode ? "Privada · " : "") + tabDisplayTitle(tab);
         final String displaySubtitle = tabDisplaySubtitle(tab);
 
         MaterialCardView card = new MaterialCardView(this);
@@ -5785,7 +6276,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         final int cardSurfaceColor = androidx.core.graphics.ColorUtils.blendARGB(surfaceColor, surfaceVariantColor, 0.35f);
         final int dividerColor = androidx.core.graphics.ColorUtils.setAlphaComponent(outlineVariantColor, 108);
 
-        final BottomSheetDialog dialog = new BottomSheetDialog(this);
+        final BottomSheetDialog dialog = SnavSnackbar.track(new BottomSheetDialog(this));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(8), dp(16), dp(24));
@@ -5881,7 +6372,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                             refreshHomeShortcuts();
                             showFeedback("Página fixada nos atalhos", null, null);
                         } else {
-                            Toast.makeText(MainActivity.this, "Você pode fixar até 4 atalhos", Toast.LENGTH_SHORT).show();
+                            showFeedback("Você pode fixar até 4 atalhos", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                         }
                     }
                 });
@@ -5939,12 +6430,20 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private void showDownloadsBottomSheet() {
         final BrowserPanel sheet = new BrowserPanel("Downloads");
+        sheet.toolbar.getMenu().add("Informações de downloads")
+            .setIcon(R.drawable.ms_info)
+            .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
+        sheet.toolbar.setOnMenuItemClickListener(item -> {
+            showDownloadInformation();
+            return true;
+        });
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22), dp(18), dp(22), dp(24));
+        root.setPadding(0, dp(8), 0, dp(16));
         final TextView progress = new TextView(this);
         progress.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
         progress.setTextSize(14);
+        progress.setPadding(dp(16), dp(8), dp(16), dp(8));
         root.addView(progress, new LinearLayout.LayoutParams(-1, -2));
         final Handler progressHandler = new Handler(Looper.getMainLooper());
         final Runnable[] updateProgress = new Runnable[1];
@@ -5962,6 +6461,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         };
         sheet.setOnDismissListener(dialog -> progressHandler.removeCallbacks(updateProgress[0]));
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
@@ -5977,7 +6477,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 };
                 cursor = getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     projection, null, null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC");
-                if (cursor != null) {
+                if (cursor == null) {
+                    addDownloadReadError(list);
+                } else {
                     int idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);
                     int nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
                     int sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE);
@@ -5991,6 +6493,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
             } catch (Exception error) {
                 logDiagnostic("Falha ao consultar downloads: " + error.getClass().getSimpleName());
+                addDownloadReadError(list);
             } finally {
                 if (cursor != null) cursor.close();
             }
@@ -6004,7 +6507,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 String[] selectionArgs = { "%" + java.io.File.separator + Environment.DIRECTORY_DOWNLOADS + java.io.File.separator + "%" };
                 legacyCursor = getContentResolver().query(filesUri, projection, selection, selectionArgs,
                     MediaStore.MediaColumns.DATE_MODIFIED + " DESC");
-                if (legacyCursor != null) {
+                if (legacyCursor == null) {
+                    addDownloadReadError(list);
+                } else {
                     int idColumn = legacyCursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);
                     int nameColumn = legacyCursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
                     int sizeColumn = legacyCursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE);
@@ -6015,55 +6520,82 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
             } catch (Exception error) {
                 logDiagnostic("Falha ao consultar downloads legados: " + error.getClass().getSimpleName());
+                addDownloadReadError(list);
             } finally {
                 if (legacyCursor != null) legacyCursor.close();
             }
         } else {
-            TextView legacy = new TextView(this);
-            legacy.setText("Para ver downloads, permita o acesso aos arquivos");
-            legacy.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-            legacy.setPadding(0, dp(18), 0, dp(18));
-            legacy.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View view) {
+            addPreferenceRow(list, R.drawable.ms_folder, "Acesso aos arquivos",
+                "Toque para permitir a leitura dos downloads neste Android", () -> {
                     sheet.dismiss();
                     requestPermissions(new String[] { android.Manifest.permission.WRITE_EXTERNAL_STORAGE }, 4105);
-                }
-            });
-            list.addView(legacy);
+                });
         }
-        if (list.getChildCount() == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("Nenhum download encontrado");
-            empty.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-            empty.setPadding(0, dp(18), 0, dp(18));
-            list.addView(empty);
-        }
+        if (list.getChildCount() == 0) addDownloadsEmptyState(list);
         sheet.setContentView(root);
         sheet.show();
         updateProgress[0].run();
     }
 
+    private void showDownloadInformation() {
+        BrowserPanel panel = new BrowserPanel("Informações de downloads");
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, 0, 0, dp(24));
+        addPreferenceHeading(content, "Armazenamento");
+        addPreferenceRow(content, R.drawable.ms_folder, "Local dos arquivos",
+            "Pasta Downloads do dispositivo. O Snav usa esse local fixo.", null);
+        addPreferenceHeading(content, "Ações disponíveis");
+        addPreferenceRow(content, R.drawable.ms_open_in_browser, "Abrir arquivo",
+            "Toque em um download para abri-lo com um aplicativo compatível.", null);
+        addPreferenceRow(content, R.drawable.ms_delete, "Excluir do dispositivo",
+            "Mantenha um arquivo pressionado. O Snav sempre pede confirmação antes de excluir o arquivo.", null);
+        addPreferenceRow(content, R.drawable.ms_info, "Sobre esta lista",
+            "Mostra os arquivos acessíveis ao Snav na pasta Downloads, não um histórico separado. A disponibilidade depende da versão e das permissões do Android.", null);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        panel.setContentView(scroll);
+        panel.setBackHandler(() -> { showDownloadsBottomSheet(); return true; });
+        panel.toolbar.setNavigationOnClickListener(v -> showDownloadsBottomSheet());
+        panel.show();
+    }
+
+    private void addDownloadReadError(LinearLayout list) {
+        list.addView(createEmptyState(R.drawable.ms_info, "Não foi possível ler os downloads",
+            "O Android pode limitar o acesso aos arquivos. Volte e tente novamente."),
+            new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addDownloadsEmptyState(LinearLayout list) {
+        list.addView(createEmptyState(R.drawable.ms_download, "Nenhum arquivo disponível",
+            "Os arquivos baixados e acessíveis ao Snav aparecem aqui."),
+            new LinearLayout.LayoutParams(-1, -1));
+    }
+
     private void addDownloadFileRow(final LinearLayout list, final Uri itemUri, String name, long size) {
-        final TextView item = new TextView(this);
-        item.setText((name == null ? "Arquivo" : name) + "\n"
-            + android.text.format.Formatter.formatShortFileSize(this, size));
-        item.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-        item.setTextSize(14);
-        item.setPadding(dp(8), dp(14), dp(8), dp(14));
-        item.setBackgroundResource(android.R.drawable.list_selector_background);
-        item.setClickable(true);
+        final View item = createPreferenceRow(R.drawable.ms_description,
+            name == null ? "Arquivo" : name,
+            android.text.format.Formatter.formatShortFileSize(this, size), () -> { });
+        item.setContentDescription((name == null ? "Arquivo" : name)
+            + ". " + android.text.format.Formatter.formatShortFileSize(this, size)
+            + ". Toque para abrir ou mantenha pressionado para excluir");
         item.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) {
-                Intent open = new Intent(Intent.ACTION_VIEW);
-                open.setDataAndType(itemUri, getContentResolver().getType(itemUri));
-                open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                try { startActivity(open); }
-                catch (ActivityNotFoundException error) { Toast.makeText(MainActivity.this, "Nenhum aplicativo disponível para abrir este arquivo", Toast.LENGTH_LONG).show(); }
+                try {
+                    Intent open = new Intent(Intent.ACTION_VIEW);
+                    open.setDataAndType(itemUri, getContentResolver().getType(itemUri));
+                    open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(open);
+                } catch (ActivityNotFoundException error) {
+                    showFeedback("Nenhum aplicativo disponível para abrir este arquivo", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+                } catch (SecurityException error) {
+                    showFeedback("O Android não autorizou o acesso a este arquivo", null, null);
+                }
             }
         });
         item.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View view) {
-                new AlertDialog.Builder(MainActivity.this)
+                SnavSnackbar.dialogBuilder(MainActivity.this)
                     .setTitle("Excluir download?")
                     .setMessage("O arquivo será removido da pasta Downloads")
                     .setNegativeButton("Cancelar", null)
@@ -6074,16 +6606,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                                 if (deleted > 0) {
                                     list.removeView(item);
                                     if (list.getChildCount() == 0) {
-                                        TextView empty = new TextView(MainActivity.this);
-                                        empty.setText("Nenhum download encontrado");
-                                        empty.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-                                        empty.setPadding(0, dp(18), 0, dp(18));
-                                        list.addView(empty);
+                                        addDownloadsEmptyState(list);
                                     }
-                                    Toast.makeText(MainActivity.this, "Download excluído", Toast.LENGTH_SHORT).show();
-                                } else Toast.makeText(MainActivity.this, "Não foi possível excluir o arquivo", Toast.LENGTH_LONG).show();
+                                    showFeedback("Download excluído", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
+                                } else showFeedback("Não foi possível excluir o arquivo", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                             } catch (SecurityException error) {
-                                Toast.makeText(MainActivity.this, "O Android não autorizou a exclusão deste arquivo", Toast.LENGTH_LONG).show();
+                                showFeedback("O Android não autorizou a exclusão deste arquivo", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
                             }
                         }
                     }).show();
@@ -6100,7 +6628,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         picker.addCategory(Intent.CATEGORY_OPENABLE);
         picker.setType("text/html");
         try { startActivityForResult(picker, REQUEST_IMPORT_BOOKMARKS); }
-        catch (ActivityNotFoundException error) { Toast.makeText(this, "Não foi possível abrir o seletor de arquivos", Toast.LENGTH_LONG).show(); }
+        catch (ActivityNotFoundException error) { showFeedback("Não foi possível abrir o seletor de arquivos", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); }
     }
 
     private void exportBookmarks() {
@@ -6109,18 +6637,20 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         picker.setType("text/html");
         picker.putExtra(Intent.EXTRA_TITLE, "snav-bookmarks.html");
         try { startActivityForResult(picker, REQUEST_EXPORT_BOOKMARKS); }
-        catch (ActivityNotFoundException error) { Toast.makeText(this, "Não foi possível abrir o seletor de arquivos", Toast.LENGTH_LONG).show(); }
+        catch (ActivityNotFoundException error) { showFeedback("Não foi possível abrir o seletor de arquivos", com.google.android.material.snackbar.Snackbar.LENGTH_LONG); }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (geckoPrompts != null && geckoPrompts.onActivityResult(requestCode, resultCode, data)) return;
-        if (resultCode != RESULT_OK || data == null || data.getData() == null || browserLibraryStore == null) return;
+        if (extensionManager != null && extensionManager.onActivityResult(requestCode, resultCode, data)) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (requestCode == ExtensionManager.REQUEST_XPI) {
             pendingExtensionFile = uri;
             return;
         }
+        if (browserLibraryStore == null) return;
         try {
             if (requestCode == REQUEST_IMPORT_BOOKMARKS) {
                 StringBuilder html = new StringBuilder();
@@ -6132,18 +6662,18 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 if (activeBookmarksRefreshCallback != null) {
                     activeBookmarksRefreshCallback.run();
                 }
-                Toast.makeText(this, count + " favoritos importados ou já existentes", Toast.LENGTH_LONG).show();
+                showFeedback(count + " favoritos importados ou já existentes", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
             } else if (requestCode == REQUEST_EXPORT_BOOKMARKS) {
                 try (OutputStream output = getContentResolver().openOutputStream(uri)) {
                     if (output == null) throw new IOException("Destino indisponível");
                     output.write(browserLibraryStore.exportBookmarksHtml().getBytes("UTF-8"));
                     output.flush();
                 }
-                Toast.makeText(this, "Favoritos exportados", Toast.LENGTH_LONG).show();
+                showFeedback("Favoritos exportados", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
             }
         } catch (Exception error) {
             logDiagnostic("Falha na importação/exportação de favoritos: " + error.getClass().getSimpleName());
-            Toast.makeText(this, "Não foi possível processar o arquivo", Toast.LENGTH_LONG).show();
+            showFeedback("Não foi possível processar o arquivo", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
         }
     }
 
@@ -6152,7 +6682,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		final Uri pageUri = currentUrl == null ? null : Uri.parse(currentUrl);
 		final String scheme = pageUri == null ? null : pageUri.getScheme();
 		final String host = pageUri == null ? null : pageUri.getHost();
-		final BottomSheetDialog sheet = new BottomSheetDialog(this);
+		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(siteInfoDp(24), siteInfoDp(22), siteInfoDp(24), siteInfoDp(28));
@@ -6196,7 +6726,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		clearData.setOnClickListener(new View.OnClickListener() {
 			@Override public void onClick(View view) {
 				if (host == null || geckoEngine == null) {
-					Toast.makeText(MainActivity.this, "Abra um site para limpar os dados", Toast.LENGTH_SHORT).show();
+					showFeedback("Abra um site para limpar os dados", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 					return;
 				}
 				sheet.dismiss();
@@ -6208,13 +6738,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 						geckoEngine.clearSiteData(host).accept(
 							new GeckoResult.Consumer<Void>() {
 								@Override public void accept(Void ignored) {
-									if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Dados do site removidos", Toast.LENGTH_SHORT).show();
+									if (!isFinishing() && !isDestroyed()) showFeedback("Dados do site removidos", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 								}
 							},
 							new GeckoResult.Consumer<Throwable>() {
 								@Override public void accept(Throwable error) {
 									logDiagnostic("Falha ao limpar dados do site: " + error.getClass().getSimpleName());
-									if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Não foi possível limpar os dados do site", Toast.LENGTH_LONG).show();
+									if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível limpar os dados do site", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 								}
 							}
 						);
@@ -6240,7 +6770,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				sheet.dismiss();
 				Intent settings = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
 				try { startActivity(settings); }
-				catch (ActivityNotFoundException error) { Toast.makeText(MainActivity.this, "Não foi possível abrir as configurações do aplicativo", Toast.LENGTH_SHORT).show(); }
+				catch (ActivityNotFoundException error) { showFeedback("Não foi possível abrir as configurações do aplicativo", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT); }
 			}
 		});
 		ScrollView scroll = new ScrollView(this);
@@ -6260,10 +6790,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			@Override
 	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (geckoPrompts != null && geckoPrompts.onRequestPermissionsResult(requestCode)) return;
+        if (extensionManager != null && extensionManager.onRequestPermissionsResult(requestCode)) return;
 		if (requestCode == 4103) {
 			String[] requested = pendingAndroidPermissions;
 			GeckoSession.PermissionDelegate.Callback callback = pendingAndroidPermissionCallback;
 			String origin = pendingAndroidPermissionOrigin;
+            GeckoSession requestingSession = pendingAndroidPermissionSession;
+            pendingAndroidPermissionSession = null;
 			pendingAndroidPermissionCallback = null;
 			pendingAndroidPermissionOrigin = null;
 			pendingAndroidPermissions = null;
@@ -6281,7 +6815,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					}
 				}
 			}
-			boolean sameOrigin = geckoEngine != null && isSameOrigin(origin, geckoEngine.getCurrentUri());
+			boolean sameOrigin = geckoEngine != null && requestingSession == geckoEngine.getSession() && pendingAndroidPermissionEpoch == permissionDocumentEpoch
+                && isSameOrigin(origin, geckoEngine.getCurrentUri());
 			if (callback != null) {
 				if (permissionsGranted && sameOrigin) callback.grant(); else callback.reject();
 			}
@@ -6294,8 +6829,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				pendingMediaPermissionOrigin = null;
 				pendingVideoSources = null;
 				pendingAudioSources = null;
-				if (permissionsGranted && geckoEngine != null && isSameOrigin(mediaOrigin, geckoEngine.getCurrentUri())) {
-					showGeckoMediaPermissionPrompt(mediaOrigin, video, audio, media);
+				if (permissionsGranted && sameOrigin && isSameOrigin(mediaOrigin, geckoEngine.getCurrentUri())) {
+                    geckoEngine.getSession().getPermissionDelegate().onMediaPermissionRequest(
+                        geckoEngine.getSession(), mediaOrigin, video, audio, media);
 				} else {
 					media.reject();
 				}
@@ -6309,13 +6845,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             pendingNotificationOrigin = null;
             if (result != null) finishContentPermission(result, grantResults != null && grantResults.length > 0
                 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
-                && geckoEngine != null && isSameOrigin(origin, geckoEngine.getCurrentUri())
+                && geckoEngine != null && pendingNotificationSession == geckoEngine.getSession()
+                && pendingNotificationEpoch == permissionDocumentEpoch && isSameOrigin(origin, geckoEngine.getCurrentUri())
                 && WebNotificationBridge.areEnabled(this));
 		} else if (requestCode == 4105) {
             boolean granted = grantResults != null && grantResults.length > 0
                 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
             if (granted) showDownloadsBottomSheet();
-            else Toast.makeText(this, "Permita o acesso aos arquivos para ver os downloads", Toast.LENGTH_LONG).show();
+            else showFeedback("Permita o acesso aos arquivos para ver os downloads", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
         } else if (requestCode == 4104) {
 			boolean granted = grantResults != null && grantResults.length > 0
 				&& grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
@@ -6327,7 +6864,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 				if (granted) saveGeckoDownload(response, name);
 				else {
 					closeResponseBody(response);
-					Toast.makeText(this, "Download cancelado. Permita o acesso aos arquivos para baixar.", Toast.LENGTH_LONG).show();
+					showFeedback("Download cancelado. Permita o acesso aos arquivos para baixar.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 				}
 			}
 		}
@@ -6337,17 +6874,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         return com.google.android.material.color.MaterialColors.getColor(this, attribute, getColor(fallback));
     }
 
-    // Material Snackbar handles accessibility-adjusted timeouts and swipe dismissal.
+    // Material handles accessibility-adjusted duration and swipe dismissal.
     void showFeedback(String message, String action, Runnable onAction) {
-        if (isFinishing() || isDestroyed()) return;
-        View root = findViewById(R.id.snav_snackbar_host);
-        if (root == null) return;
-        com.google.android.material.snackbar.Snackbar snackbar =
-            com.google.android.material.snackbar.Snackbar.make(root, message,
-                action == null ? com.google.android.material.snackbar.Snackbar.LENGTH_SHORT
-                    : com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
-        if (action != null && onAction != null) snackbar.setAction(action, view -> onAction.run());
-        snackbar.show();
+        SnavSnackbar.show(this, message, action == null
+            ? com.google.android.material.snackbar.Snackbar.LENGTH_SHORT
+            : com.google.android.material.snackbar.Snackbar.LENGTH_LONG, action, onAction);
+    }
+
+    void showFeedback(String message, int duration) {
+        SnavSnackbar.show(this, message, duration);
     }
 
     private void addDynamicColorPreference() {
@@ -6393,15 +6928,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		summary.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
 		summary.setTextSize(12);
 		summary.setPadding(dp(40), 0, dp(8), 0);
-		row.addView(toggle, new LinearLayout.LayoutParams(-1, dp(48)));
+		row.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
 		row.addView(summary, new LinearLayout.LayoutParams(-1, -2));
 		toggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
 			@Override public void onCheckedChanged(CompoundButton button, boolean checked) {
 				Dados.edit().putBoolean("tracker_blocking", checked).apply();
 				if (geckoEngine != null) geckoEngine.setTrackingProtectionEnabled(checked);
 				updateHomePrivacyPill();
-				View anchor = activePanel != null ? activePanel.frame : linear33;
-				com.google.android.material.snackbar.Snackbar.make(anchor, checked ? "Proteção contra rastreamento ativada" : "Proteção contra rastreamento desativada", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT).show();
+                showFeedback(checked ? "Proteção contra rastreamento ativada" : "Proteção contra rastreamento desativada",
+                    com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			}
 		});
         LinearLayout privacy = findViewById(R.id.tools_privacy);
@@ -6425,14 +6960,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		summary.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
 		summary.setTextSize(12);
 		summary.setPadding(dp(40), 0, dp(8), 0);
-		row.addView(toggle, new LinearLayout.LayoutParams(-1, dp(48)));
+		row.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
 		row.addView(summary, new LinearLayout.LayoutParams(-1, -2));
 		toggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
 			@Override public void onCheckedChanged(CompoundButton button, boolean checked) {
 				Dados.edit().putBoolean("do_not_track", checked).apply();
-				com.google.android.material.snackbar.Snackbar.make(linear33,
-					checked ? "Do Not Track ativado" : "Do Not Track desativado",
-					com.google.android.material.snackbar.Snackbar.LENGTH_SHORT).show();
+                showFeedback(checked ? "Do Not Track ativado" : "Do Not Track desativado",
+                    com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 			}
 		});
         LinearLayout privacy = findViewById(R.id.tools_privacy);
@@ -6477,14 +7011,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         }
 		catch (IllegalArgumentException | SecurityException error) {
 			logDiagnostic("Navegação recusada: " + error.getClass().getSimpleName());
-			Toast.makeText(this, "Endereço não permitido. O Snav exige HTTPS.", Toast.LENGTH_LONG).show();
+			showFeedback("Endereço não permitido. O Snav exige HTTPS.", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 		}
 	}
 
 					private BottomSheetDialog showSnavDecisionSheet(String titleText, String messageText,
 		String positiveText, String negativeText, final Runnable positiveAction,
 		final Runnable negativeAction) {
-		final BottomSheetDialog sheet = new BottomSheetDialog(this);
+		final BottomSheetDialog sheet = SnavSnackbar.track(new BottomSheetDialog(this));
 		LinearLayout content = new LinearLayout(this);
 		content.setOrientation(LinearLayout.VERTICAL);
 		content.setPadding(dp(24), dp(8), dp(24), dp(24));
@@ -6609,67 +7143,160 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		return "https".equalsIgnoreCase(parsed.getScheme()) && parsed.getHost() != null && parsed.getUserInfo() == null;
 	}
 
+    private void showSitePermissionDialog(String title, String message, String positive, String negative,
+            Runnable allow, Runnable deny) {
+        if (!activityResumed || isFinishing() || isDestroyed()) { deny.run(); return; }
+        final boolean[] decided = {false};
+        final long documentEpoch = permissionDocumentEpoch;
+        final GeckoSession requestingSession = geckoEngine == null ? null : geckoEngine.getSession();
+        androidx.appcompat.app.AlertDialog dialog = SnavSnackbar.dialogBuilder(this)
+            .setTitle(title).setMessage(message)
+            .setPositiveButton(positive, (window, which) -> {
+                if (!decided[0]) {
+                    decided[0] = true;
+                    if (documentEpoch == permissionDocumentEpoch && geckoEngine != null
+                        && requestingSession == geckoEngine.getSession()) allow.run();
+                    else deny.run();
+                }
+            }).setNegativeButton(negative, (window, which) -> {
+                if (!decided[0]) { decided[0] = true; deny.run(); }
+            }).create();
+        sitePermissionDialogs.add(dialog);
+        dialog.setOnDismissListener(window -> {
+            sitePermissionDialogs.remove(dialog);
+            if (!decided[0]) { decided[0] = true; deny.run(); }
+        });
+        dialog.show();
+    }
+
+    private static String permissionsLabel(String[] permissions) {
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        for (String permission : permissions) {
+            if (android.Manifest.permission.CAMERA.equals(permission)) labels.add("câmera");
+            else if (android.Manifest.permission.RECORD_AUDIO.equals(permission)) labels.add("microfone");
+            else if (!labels.contains("localização")) labels.add("localização");
+        }
+        return android.text.TextUtils.join(" e ", labels);
+    }
+
+    private void clearTransientPermissionConsent() {
+        permissionDocumentEpoch++;
+        for (androidx.appcompat.app.AlertDialog dialog : new java.util.ArrayList<>(sitePermissionDialogs)) dialog.dismiss();
+        mediaConsentSession = null;
+        mediaConsentOrigin = null;
+        mediaConsentPermissions.clear();
+        if (androidConsentDialog != null) androidConsentDialog.dismiss();
+        androidConsentDialog = null;
+    }
+
+    private void requestSiteAndroidPermissions(GeckoSession session, String[] permissions,
+            GeckoSession.PermissionDelegate.Callback callback, boolean siteApproved) {
+        if (geckoEngine == null || session != geckoEngine.getSession()) {
+            callback.reject();
+            return;
+        }
+        String origin = geckoEngine.getCurrentUri();
+        if (!activityResumed || !isSecureOrigin(origin) || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
+            callback.reject();
+            return;
+        }
+        if (permissions == null || permissions.length == 0) {
+            callback.grant();
+            return;
+        }
+        java.util.ArrayList<String> missing = new java.util.ArrayList<String>();
+        for (String permission : permissions) {
+            if ((android.Manifest.permission.CAMERA.equals(permission) && !Dados.getBoolean("allow_camera", true))
+                || (android.Manifest.permission.RECORD_AUDIO.equals(permission) && !Dados.getBoolean("allow_microphone", true))
+                || ((android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission) || android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission))
+                    && !Dados.getBoolean("allow_location", true))) { callback.reject(); return; }
+            if (!android.Manifest.permission.CAMERA.equals(permission)
+                && !android.Manifest.permission.RECORD_AUDIO.equals(permission)
+                && !android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
+                && !android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission)) {
+                callback.reject();
+                return;
+            }
+            if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
+            if (android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
+                && checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
+            if (android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission)
+                && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
+            if (isPermissionPermanentlyDenied(permission)) {
+                showFeedback("Permissão bloqueada no Android", "Configurar", () -> startActivity(new Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+                callback.reject();
+                return;
+            }
+            missing.add(permission);
+        }
+        if (missing.isEmpty() || Build.VERSION.SDK_INT < 23) {
+            callback.grant();
+            return;
+        }
+        if (pendingAndroidPermissionCallback != null || pendingNotificationPermission != null || pendingDownloadNotificationPermission) {
+            callback.reject();
+            return;
+        }
+        if (!siteApproved) {
+            if (androidConsentDialog != null) { callback.reject(); return; }
+            final boolean[] decided = {false};
+            String resources = permissionsLabel(permissions);
+            final long documentEpoch = permissionDocumentEpoch;
+            androidx.appcompat.app.AlertDialog consent = SnavSnackbar.dialogBuilder(this)
+                .setTitle("Permitir " + resources + "?")
+                .setMessage("O site " + Uri.parse(origin).getHost() + " solicita " + resources
+                    + ". A autorização do Android será solicitada somente se você permitir.")
+                .setNegativeButton("Recusar", (dialog, which) -> {
+                    if (!decided[0]) { decided[0] = true; callback.reject(); }
+                })
+                .setPositiveButton("Permitir", (dialog, which) -> {
+                    if (decided[0]) return;
+                    decided[0] = true;
+                    androidConsentDialog = null;
+                    if (documentEpoch != permissionDocumentEpoch || geckoEngine == null || session != geckoEngine.getSession()
+                        || !isSameOrigin(origin, geckoEngine.getCurrentUri())) { callback.reject(); return; }
+                    requestSiteAndroidPermissions(session, permissions, new GeckoSession.PermissionDelegate.Callback() {
+                        @Override public void grant() {
+                            mediaConsentSession = session;
+                            mediaConsentOrigin = origin;
+                            mediaConsentPermissions.clear();
+                            for (String permission : permissions)
+                                if (android.Manifest.permission.CAMERA.equals(permission)
+                                    || android.Manifest.permission.RECORD_AUDIO.equals(permission)) mediaConsentPermissions.add(permission);
+                            mediaConsentDeadline = android.os.SystemClock.elapsedRealtime() + 30_000;
+                            callback.grant();
+                        }
+                        @Override public void reject() { callback.reject(); }
+                    }, true);
+                }).create();
+            androidConsentDialog = consent;
+            consent.setOnDismissListener(dialog -> {
+                if (androidConsentDialog == consent) androidConsentDialog = null;
+                if (!decided[0]) { decided[0] = true; callback.reject(); }
+            });
+            consent.show();
+            return;
+        }
+        if (missing.contains(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            && !missing.contains(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            missing.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        pendingAndroidPermissionCallback = callback;
+        pendingAndroidPermissionOrigin = origin;
+        pendingAndroidPermissionSession = session;
+        pendingAndroidPermissionEpoch = permissionDocumentEpoch;
+        pendingAndroidPermissions = missing.toArray(new String[missing.size()]);
+        requestPermissions(pendingAndroidPermissions, 4103);
+    }
+
 	private void installGeckoPermissionDelegate(GeckoSession targetSession) {
 		if (targetSession == null) return;
 		targetSession.setPermissionDelegate(new GeckoSession.PermissionDelegate() {
 			@Override
 			public void onAndroidPermissionsRequest(GeckoSession session, String[] permissions,
 				GeckoSession.PermissionDelegate.Callback callback) {
-				if (geckoEngine == null || session != geckoEngine.getSession()) {
-					callback.reject();
-					return;
-				}
-				String origin = geckoEngine.getCurrentUri();
-				if (!isSecureOrigin(origin) || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
-					callback.reject();
-					return;
-				}
-				if (permissions == null || permissions.length == 0) {
-					callback.grant();
-					return;
-				}
-				java.util.ArrayList<String> missing = new java.util.ArrayList<String>();
-				for (String permission : permissions) {
-                    if ((android.Manifest.permission.CAMERA.equals(permission) && !Dados.getBoolean("allow_camera", true))
-                        || (android.Manifest.permission.RECORD_AUDIO.equals(permission) && !Dados.getBoolean("allow_microphone", true))
-                        || ((android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission) || android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission))
-                            && !Dados.getBoolean("allow_location", true))) { callback.reject(); return; }
-					if (!android.Manifest.permission.CAMERA.equals(permission)
-						&& !android.Manifest.permission.RECORD_AUDIO.equals(permission)
-						&& !android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
-						&& !android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission)) {
-						callback.reject();
-						return;
-					}
-					if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
-					if (android.Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)
-						&& checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
-					if (android.Manifest.permission.ACCESS_COARSE_LOCATION.equals(permission)
-						&& checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) continue;
-					if (isPermissionPermanentlyDenied(permission)) {
-                        showFeedback("Permissão bloqueada no Android", "Configurar", () -> startActivity(new Intent(
-                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
-						callback.reject();
-						return;
-					}
-					missing.add(permission);
-				}
-				if (missing.isEmpty() || Build.VERSION.SDK_INT < 23) {
-					callback.grant();
-					return;
-				}
-				if (pendingAndroidPermissionCallback != null || pendingNotificationPermission != null || pendingDownloadNotificationPermission) {
-                    callback.reject();
-                    return;
-                }
-                if (missing.contains(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                    && !missing.contains(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                    missing.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);
-                }
-				pendingAndroidPermissionCallback = callback;
-				pendingAndroidPermissionOrigin = origin;
-				pendingAndroidPermissions = missing.toArray(new String[missing.size()]);
-				requestPermissions(pendingAndroidPermissions, 4103);
+                requestSiteAndroidPermissions(session, permissions, callback, false);
 			}
 
 			@Override
@@ -6678,10 +7305,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 if (geckoEngine == null || session != geckoEngine.getSession()) {
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
                 }
+                if (session.getSettings().getUsePrivateMode()
+                    && permission.permission == GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION)
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
                 String label = requestableContentPermissionLabel(permission.permission);
                 final String topOrigin = geckoEngine == null ? null : geckoEngine.getCurrentUri();
                 if (label == null || !isSecureOrigin(permission.uri) || !isSecureOrigin(topOrigin)
-                    || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
+                    || !activityResumed || tela2.getVisibility() != View.VISIBLE || activePanel != null) {
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
                 }
                 if (permission.thirdPartyOrigin != null && !isSecureOrigin(permission.thirdPartyOrigin)) {
@@ -6694,15 +7324,27 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE) {
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW);
                 }
+                if (permission.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
+                // A routine playback policy check is not a request to access a sensitive device.
+                if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE)
+                    return GeckoResult.fromValue(permission.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                        ? GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW : GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
                 final GeckoResult<Integer> result = new GeckoResult<>();
                 pendingContentPermissions.add(result);
+                if (permission.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW) {
+                    if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION) requestLocationForContent(result, topOrigin);
+                    else if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION) requestSiteNotificationPermission(result, topOrigin);
+                    else finishContentPermission(result, true);
+                    return result;
+                }
                 permission.notifyShown();
                 String requester = Uri.parse(permission.uri).getHost();
                 String thirdParty = permission.thirdPartyOrigin == null ? ""
                     : " Terceiro envolvido: " + Uri.parse(permission.thirdPartyOrigin).getHost() + ".";
                 String warning = permission.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE
                     ? " Após concedida, essa permissão não pode ser revogada individualmente pelo GeckoView." : "";
-                showSnavDecisionSheet("Permitir " + label + "?",
+                showSitePermissionDialog("Permitir " + label + "?",
                     "O site " + requester + " solicita " + label + "." + thirdParty + warning,
                     "Permitir", "Bloquear", () -> {
                         if (geckoEngine == null || !isSameOrigin(topOrigin, geckoEngine.getCurrentUri())) {
@@ -6735,6 +7377,20 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					callback.reject();
 					return;
 				}
+                if (session == mediaConsentSession && isSameOrigin(uri, mediaConsentOrigin)
+                    && android.os.SystemClock.elapsedRealtime() <= mediaConsentDeadline
+                    && (!hasVideo || mediaConsentPermissions.contains(android.Manifest.permission.CAMERA))
+                    && (!hasAudio || mediaConsentPermissions.contains(android.Manifest.permission.RECORD_AUDIO))) {
+                    mediaConsentSession = null;
+                    mediaConsentPermissions.clear();
+                    GeckoSession.PermissionDelegate.MediaSource camera = firstMediaSource(video, GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA);
+                    GeckoSession.PermissionDelegate.MediaSource microphone = firstMediaSource(audio, GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE);
+                    if ((hasVideo && camera == null) || (hasAudio && microphone == null)) callback.reject();
+                    else callback.grant(camera, microphone);
+                    return;
+                }
+                mediaConsentSession = null;
+                mediaConsentPermissions.clear();
 				if (pendingAndroidPermissionCallback != null) {
                     if (pendingMediaPermissionCallback != null) { callback.reject(); return; }
 					pendingMediaPermissionCallback = callback;
@@ -6753,12 +7409,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             finishContentPermission(result, false);
             return;
         }
-        geckoEngine.getSession().getPermissionDelegate().onAndroidPermissionsRequest(
-            geckoEngine.getSession(), new String[] { android.Manifest.permission.ACCESS_FINE_LOCATION,
+        requestSiteAndroidPermissions(geckoEngine.getSession(), new String[] { android.Manifest.permission.ACCESS_FINE_LOCATION,
                 android.Manifest.permission.ACCESS_COARSE_LOCATION }, new GeckoSession.PermissionDelegate.Callback() {
                 @Override public void grant() { finishContentPermission(result, true); }
                 @Override public void reject() { finishContentPermission(result, false); }
-            });
+            }, true);
     }
 
     private void requestSiteNotificationPermission(GeckoResult<Integer> result, String origin) {
@@ -6769,6 +7424,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
             }
             pendingNotificationPermission = result;
             pendingNotificationOrigin = origin;
+            pendingNotificationSession = geckoEngine.getSession();
+            pendingNotificationEpoch = permissionDocumentEpoch;
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 4107);
         } else {
             finishContentPermission(result, WebNotificationBridge.areEnabled(this));
@@ -6840,6 +7497,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         for (String[] setting : settings) {
             MaterialSwitch toggle = new MaterialSwitch(this);
             toggle.setText(setting[0]);
+            toggle.setTag(setting[1]);
             toggle.setMinHeight(dp(48));
             toggle.setPadding(dp(8), 0, dp(8), 0);
             toggle.setChecked(Dados.getBoolean(setting[1], true));
@@ -6866,7 +7524,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoEngine.getSitePermissions(uri).accept(permissions -> {
             if (isFinishing() || isDestroyed() || geckoEngine == null || !isSameOrigin(uri, geckoEngine.getCurrentUri())) return;
             if (permissions == null || permissions.isEmpty()) {
-                new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                SnavSnackbar.dialogBuilder(this)
                     .setTitle("Permissões do site")
                     .setMessage("Nenhuma permissão de conteúdo armazenada para este site. Câmera e microfone também dependem das permissões do Android.")
                     .setPositiveButton("Fechar", null).show();
@@ -6880,7 +7538,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 labels[i] = storedPermissionLabel(p.permission) + " · " + value
                     + (p.thirdPartyOrigin == null ? "" : " · " + p.thirdPartyOrigin);
             }
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("Permissões do site")
+            SnavSnackbar.dialogBuilder(this).setTitle("Permissões do site")
                 .setItems(labels, (dialog, index) -> {
                     GeckoSession.PermissionDelegate.ContentPermission p = permissions.get(index);
                     if (p.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE
@@ -6890,7 +7548,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     }
                     String[] actions = p.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING
                         ? new String[]{"Bloquear"} : new String[]{"Bloquear", "Perguntar novamente"};
-                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                    SnavSnackbar.dialogBuilder(this)
                         .setTitle(storedPermissionLabel(p.permission)).setItems(actions, (d, action) -> {
                             if (geckoEngine == null || !isSameOrigin(uri, geckoEngine.getCurrentUri())) return;
                             geckoEngine.setSitePermission(p, action == 0
@@ -6981,7 +7639,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 			return;
 		}
 		String host = Uri.parse(uri).getHost();
-		showSnavDecisionSheet(hasVideo && hasAudio ? "Permitir câmera e microfone?" : hasVideo ? "Permitir câmera?" : "Permitir microfone?",
+		showSitePermissionDialog(hasVideo && hasAudio ? "Permitir câmera e microfone?" : hasVideo ? "Permitir câmera?" : "Permitir microfone?",
             host + (hasVideo && hasAudio ? " solicita acesso à câmera e ao microfone" : hasVideo ? " solicita acesso à câmera" : " solicita acesso ao microfone")
                 + ". Permita apenas se você iniciou uma chamada ou gravação.",
 			"Permitir", "Bloquear", new Runnable() {
@@ -6990,11 +7648,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     ArrayList<String> requested = new ArrayList<>();
                     if (hasVideo) requested.add(android.Manifest.permission.CAMERA);
                     if (hasAudio) requested.add(android.Manifest.permission.RECORD_AUDIO);
-                    geckoEngine.getSession().getPermissionDelegate().onAndroidPermissionsRequest(
-                        geckoEngine.getSession(), requested.toArray(new String[0]), new GeckoSession.PermissionDelegate.Callback() {
+                    requestSiteAndroidPermissions(geckoEngine.getSession(), requested.toArray(new String[0]), new GeckoSession.PermissionDelegate.Callback() {
                             @Override public void grant() { callback.grant(camera, microphone); }
                             @Override public void reject() { callback.reject(); }
-                        });
+                        }, true);
                 }
 			}, new Runnable() {
 				@Override public void run() { callback.reject(); }
@@ -7015,7 +7672,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		try {
 			startActivity(new Intent(Intent.ACTION_VIEW, uri));
 		} catch (ActivityNotFoundException error) {
-			Toast.makeText(this, "Nenhum aplicativo disponível para abrir este endereço", Toast.LENGTH_SHORT).show();
+			showFeedback("Nenhum aplicativo disponível para abrir este endereço", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 		}
 	}
 
@@ -7044,13 +7701,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     persistBrowserTabs();
                     refreshHomeShortcuts();
                     updateTopBar();
-					if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Dados de navegação removidos", Toast.LENGTH_SHORT).show();
+					if (!isFinishing() && !isDestroyed()) showFeedback("Dados de navegação removidos", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 				}
 			},
 			new GeckoResult.Consumer<Throwable>() {
 				@Override public void accept(Throwable error) {
 					logDiagnostic("Falha ao limpar dados: " + error.getClass().getSimpleName());
-					if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Não foi possível limpar os dados", Toast.LENGTH_LONG).show();
+					if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível limpar os dados", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 				}
 			});
 	}
@@ -7094,13 +7751,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 		if (response == null || response.body == null || response.uri == null || !response.isSecure
 			|| response.statusCode < 200 || response.statusCode >= 300) {
 			closeResponseBody(response);
-			Toast.makeText(this, "Download bloqueado: resposta inválida ou conexão não segura", Toast.LENGTH_LONG).show();
+			showFeedback("Download bloqueado: resposta inválida ou conexão não segura", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return;
 		}
 		Uri uri = Uri.parse(response.uri);
 		if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
 			closeResponseBody(response);
-			Toast.makeText(this, "Download bloqueado: somente HTTPS é permitido", Toast.LENGTH_LONG).show();
+			showFeedback("Download bloqueado: somente HTTPS é permitido", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 			return;
 		}
 		String disposition = responseHeader(response, "Content-Disposition");
@@ -7235,7 +7892,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     updateDownloadNotification(notificationId, status, true, false);
 					runOnUiThread(new Runnable() {
 						@Override public void run() {
-							if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Download salvo na pasta Downloads", Toast.LENGTH_LONG).show();
+							if (!isFinishing() && !isDestroyed()) showFeedback("Download salvo na pasta Downloads", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 						}
 					});
 				} catch (final Exception error) {
@@ -7247,7 +7904,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 					logDiagnostic("Falha ao salvar download Gecko: " + error.getClass().getSimpleName());
 					runOnUiThread(new Runnable() {
 						@Override public void run() {
-							if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, "Não foi possível salvar o download", Toast.LENGTH_LONG).show();
+							if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível salvar o download", com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
 						}
 					});
 				}
@@ -7291,6 +7948,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	
 	@Override
 	public void onBackPressed() {
+        if (settingsSearch != null && settingsSearch.handleBack()) return;
         if (isSearchScreenVisible()) {
             closeSearchScreen(true);
             return;
@@ -7407,9 +8065,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         geckoEngine = new GeckoEngineController(this, geckoView,
             new GeckoEngineController.Listener() {
+                @Override public void onDocumentStarted(GeckoSession source, String uri) {
+                    dismissWebContextMenu();
+                    translationDocumentEpoch++;
+                    if (translationOffers != null) translationOffers.navigationStarted(source, uri);
+                }
                 @Override public void onPageStarted(String uri) {
+                    clearTransientPermissionConsent();
+                    detectedPageLanguage = null;
                     browserToolbar.reset(tela2.getVisibility() == View.VISIBLE && !isInBrowserFullScreenOrPip());
-                    logDiagnostic("Navegação Gecko iniciada: " + safeHostForDiagnostics(uri));
+                    logDiagnostic(isPrivateTab() ? "Navegação privada iniciada" : "Navegação Gecko iniciada: " + safeHostForDiagnostics(uri));
                     loadingPageUrl = uri;
                     readerCheckId++;
                     currentPageReaderable = false;
@@ -7437,10 +8102,14 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                 }
                 @Override public void onPageLoadError(String uri) {
                     if (stoppedByUser || !isSecureOrigin(uri)) return;
-                    logDiagnostic("Falha de carregamento Gecko: " + safeHostForDiagnostics(uri));
+                    logDiagnostic(isPrivateTab() ? "Falha de carregamento privado" : "Falha de carregamento Gecko: " + safeHostForDiagnostics(uri));
                     readerCheckId++;
                     currentPageReaderable = false;
                     failedPageUrl = uri;
+                    if (pageErrorView != null) {
+                        TextView message = pageErrorView.findViewWithTag("page_error_message");
+                        if (message != null) message.setText("Não foi possível carregar a página. Verifique a conexão e tente novamente.");
+                    }
                     vazio.setVisibility(View.GONE);
                     if (pageErrorView != null) pageErrorView.setVisibility(View.VISIBLE);
                     updateTopBar();
@@ -7478,7 +8147,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     updateAddressBarDisplay(uri);
                     updateTopBar();
                     if (!browserTabs.isEmpty()) { browserTabs.get(activeBrowserTab).url = uri; persistBrowserTabs(); }
-                    if (browserLibraryStore != null && uri != null && uri.startsWith("https://")) {
+                    if (!isPrivateTab() && browserLibraryStore != null && uri != null && uri.startsWith("https://")) {
                         currentPageTitle = null;
                         browserLibraryStore.addVisit(null, uri);
                         refreshHomeShortcuts();
@@ -7488,7 +8157,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     currentPageTitle = title;
                     if (!browserTabs.isEmpty()) { browserTabs.get(activeBrowserTab).title = title; persistBrowserTabs(); }
                     String activeUri = geckoEngine == null ? null : geckoEngine.getCurrentUri();
-                    if (browserLibraryStore != null && activeUri != null && activeUri.startsWith("https://")) {
+                    if (!isPrivateTab() && browserLibraryStore != null && activeUri != null && activeUri.startsWith("https://")) {
                         browserLibraryStore.addVisit(title, activeUri);
                         refreshHomeShortcuts();
                     }
@@ -7535,15 +8204,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     if (extensionManager != null) extensionManager.installFromPage(uri);
                 }
                 @Override public void onNewTabRequested(final String uri) {
+                    final boolean privateMode = isPrivateTab();
                     new Handler(Looper.getMainLooper()).post(new Runnable() {
                         @Override public void run() {
                             Uri requested = Uri.parse(uri);
                             if (!"https".equalsIgnoreCase(requested.getScheme()) || requested.getHost() == null || requested.getUserInfo() != null) return;
                             if (browserTabs.size() >= 12) {
-                                Toast.makeText(MainActivity.this, "Você pode abrir até 12 abas", Toast.LENGTH_SHORT).show();
+                                showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
                                 return;
                             }
-                            createBrowserTab(uri);
+                            createBrowserTab(uri, privateMode);
                         }
                     });
                 }
@@ -7577,11 +8247,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
                     }
                 }
                 @Override public void onContentProcessCrashed() {
-                    logDiagnostic("Processo de conteúdo Gecko encerrou inesperadamente");
-                    if (geckoEngine != null && geckoEngine.getCurrentUri() != null && geckoEngine.getCurrentUri().startsWith("https://")) geckoEngine.reload();
-                    finishPageProgress();
-
-                    Toast.makeText(MainActivity.this, "A página encontrou um problema. Tente recarregar.", Toast.LENGTH_LONG).show();
+                    logDiagnostic("Processo de conteúdo Gecko interrompido");
+                    showContentRecovery();
                 }
                 @Override public void onScrollChanged(int scrollY) {
                     geckoScrollY = Math.max(0, scrollY);
@@ -7597,12 +8264,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
         geckoPrompts = new GeckoPromptController(this, geckoEngine.getSession(),
             () -> geckoEngine == null ? null : geckoEngine.getCurrentUri(),
             () -> activityResumed && tela2.getVisibility() == View.VISIBLE && activePanel == null);
+        setupTranslationOffers();
         geckoEngine.setSessionConfigurer(
             this::configureTabSessionDelegates,
             this::disposeTabSessionDelegates);
         updateBrowserActivity();
         if (browserTabs.isEmpty()) browserTabs.add(new BrowserTab("Nova aba", pendingRestoreUri, null));
         browserTabs.get(activeBrowserTab).geckoSession = geckoEngine.getSession();
+        // Apply the restored mode before Gecko restores or loads the selected tab.
+        geckoEngine.setDesktopMode(browserTabs.get(activeBrowserTab).desktopMode);
         persistBrowserTabs();
         updateTabCounter();
         if (pendingSessionState != null) {
@@ -7623,7 +8293,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	public void _armazenamento() {
 		boolean dimmed = "ativado".equals(Dados.getString("brilho", ""));
 		checkbox_brilho.setChecked(dimmed);
-		geckoView.setAlpha(dimmed ? 0.5f : 1f);
+		applyPageDimming(dimmed);
 		javaScriptEnabled = !"desativado".equals(Dados.getString("java", "ativado"));
 		checkbox_javascript2.setChecked(javaScriptEnabled);
 		if (geckoEngine != null) geckoEngine.setJavaScriptEnabled(javaScriptEnabled);
@@ -7637,7 +8307,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 	
 	@Deprecated
 	public void showMessage(String _s) {
-		Toast.makeText(getApplicationContext(), _s, Toast.LENGTH_SHORT).show();
+		showFeedback(_s, com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
 	}
 	
 	@Deprecated

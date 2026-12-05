@@ -12,6 +12,7 @@ import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
 import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoSessionSettings;
 import org.mozilla.geckoview.GeckoView;
 import org.mozilla.geckoview.MediaSession;
 import org.mozilla.geckoview.StorageController;
@@ -30,6 +31,7 @@ import java.util.function.Consumer;
  */
 public final class GeckoEngineController {
     public interface Listener {
+        default void onDocumentStarted(GeckoSession session, String uri) {}
         default void onPageStarted(String uri) {}
         default void onPageStopped(boolean success) {}
         default void onPageLoadError(String uri) {}
@@ -54,6 +56,14 @@ public final class GeckoEngineController {
             GeckoSession tabSession, String uri, String title, GeckoSession.SessionState state) {}
     }
 
+    // A page may request installation only through an explicit direct XPI link.
+    static boolean isDirectExtensionLink(Uri uri, boolean hasUserGesture) {
+        if (!hasUserGesture || uri == null || !"https".equalsIgnoreCase(uri.getScheme())
+                || uri.getHost() == null || uri.getUserInfo() != null) return false;
+        String path = uri.getPath();
+        return path != null && path.toLowerCase(java.util.Locale.ROOT).endsWith(".xpi");
+    }
+
     private static final class TabSessionState {
         String currentUri;
         String loadingUri;
@@ -61,6 +71,7 @@ public final class GeckoEngineController {
         boolean awaitingInitialLocation;
         String title;
         boolean pageLoading;
+        boolean contentLost;
         int progress;
         boolean canGoBack;
         boolean canGoForward;
@@ -86,6 +97,7 @@ public final class GeckoEngineController {
     private boolean closed;
     private boolean active;
     private boolean activeStateApplied;
+    private boolean sessionActive;
     private boolean javaScriptEnabled;
     private boolean trackingProtectionEnabled;
     private MediaSession mediaSession;
@@ -149,8 +161,10 @@ public final class GeckoEngineController {
         }
     }
 
-    private GeckoSession createConfiguredSession() {
-        GeckoSession tabSession = new GeckoSession();
+    private GeckoSession createConfiguredSession() { return createConfiguredSession(false); }
+
+    private GeckoSession createConfiguredSession(boolean privateMode) {
+        GeckoSession tabSession = new GeckoSession(new GeckoSessionSettings.Builder().usePrivateMode(privateMode).build());
         TabSessionState tabState = new TabSessionState();
         sessions.put(tabSession, tabState);
         tabSession.getSettings().setUseTrackingProtection(trackingProtectionEnabled);
@@ -320,34 +334,22 @@ public final class GeckoEngineController {
                 if (!closed && callback != null) callback.onMetaViewportFitChanged(viewportFit);
             }
 
-            @Override
-            public void onCrash(GeckoSession currentSession) {
-                TabSessionState state = sessions.get(currentSession);
-                if (state != null) {
-                    state.mediaSession = null;
-                    state.mediaPlaying = false;
-                }
-                if (currentSession == session) {
-                    updateMediaPlaying(false);
-                    Listener callback = GeckoEngineController.this.listener;
-                    if (!closed && callback != null) {
-                        callback.onMediaFullscreenChanged(false, null);
-                        callback.onFullScreenChanged(false);
-                        callback.onContentProcessCrashed();
-                    }
-                }
-            }
+            @Override public void onCrash(GeckoSession currentSession) { contentProcessLost(currentSession); }
+            @Override public void onKill(GeckoSession currentSession) { contentProcessLost(currentSession); }
         });
 
         targetSession.setProgressDelegate(new GeckoSession.ProgressDelegate() {
             @Override
             public void onPageStart(GeckoSession currentSession, String uri) {
                 TabSessionState state = sessions.get(currentSession);
-                if (closed || state == null) return;
+                if (closed || state == null || state.contentLost) return;
                 state.loadingUri = uri;
                 state.pageLoading = true;
                 state.progress = 8;
                 state.readerable = false;
+                state.detectedLanguage = null;
+                Listener documentListener = GeckoEngineController.this.listener;
+                if (documentListener != null) documentListener.onDocumentStarted(currentSession, uri);
                 if (currentSession == session) {
                     loadingUri = uri;
                     Listener callback = GeckoEngineController.this.listener;
@@ -358,7 +360,7 @@ public final class GeckoEngineController {
             @Override
             public void onPageStop(GeckoSession currentSession, boolean success) {
                 TabSessionState state = sessions.get(currentSession);
-                if (closed || state == null) return;
+                if (closed || state == null || state.contentLost) return;
                 state.pageLoading = false;
                 state.progress = 100;
                 if (currentSession == session) {
@@ -372,7 +374,7 @@ public final class GeckoEngineController {
             @Override
             public void onProgressChange(GeckoSession currentSession, int progress) {
                 TabSessionState state = sessions.get(currentSession);
-                if (closed || state == null) return;
+                if (closed || state == null || state.contentLost) return;
                 state.progress = progress;
                 if (currentSession == session) {
                     Listener callback = GeckoEngineController.this.listener;
@@ -383,7 +385,7 @@ public final class GeckoEngineController {
             @Override
             public void onSessionStateChange(GeckoSession currentSession, GeckoSession.SessionState updatedState) {
                 TabSessionState state = sessions.get(currentSession);
-                if (closed || state == null) return;
+                if (closed || state == null || state.contentLost) return;
                 GeckoSession.SessionState copy = updatedState == null
                     ? null : new GeckoSession.SessionState(updatedState);
                 state.sessionState = copy;
@@ -407,9 +409,7 @@ public final class GeckoEngineController {
                 boolean isForegroundSession = currentSession == session;
                 if ("https".equalsIgnoreCase(parsed.getScheme())
                     && parsed.getHost() != null && parsed.getUserInfo() == null) {
-                    String path = parsed.getPath();
-                    if (request.hasUserGesture && path != null
-                        && path.toLowerCase(java.util.Locale.ROOT).endsWith(".xpi")) {
+                    if (isDirectExtensionLink(parsed, request.hasUserGesture)) {
                         Listener callback = GeckoEngineController.this.listener;
                         if (isForegroundSession && !closed && callback != null) {
                             callback.onExtensionInstallRequested(uri);
@@ -527,6 +527,63 @@ public final class GeckoEngineController {
         });
     }
 
+    private void contentProcessLost(GeckoSession target) {
+        TabSessionState state = sessions.get(target);
+        if (closed || state == null || state.contentLost) return;
+        state.contentLost = true;
+        state.pageLoading = false;
+        state.readerable = false;
+        state.detectedLanguage = null;
+        state.mediaSession = null;
+        state.mediaPlaying = false;
+        state.canGoBack = false;
+        state.canGoForward = false;
+        // Invalidate prompts/translation work tied to the dead content process.
+        if (sessionDisposeListener != null) sessionDisposeListener.accept(target);
+        if (listener != null) listener.onDocumentStarted(target, state.currentUri);
+        if (target == session) {
+            canGoBack = false; canGoForward = false;
+            activeStateApplied = false;
+            mediaSession = null;
+            updateMediaPlaying(false);
+            Listener callback = listener;
+            if (callback != null) {
+                callback.onMediaFullscreenChanged(false, null);
+                callback.onFullScreenChanged(false);
+                callback.onContentProcessCrashed();
+            }
+        } else notifyBackgroundTab(target, state);
+    }
+
+    public String getRecoveryUri() {
+        TabSessionState state = sessions.get(session);
+        String candidate = state == null ? null : state.loadingUri;
+        if (candidate != null && "https".equalsIgnoreCase(Uri.parse(candidate).getScheme())) return candidate;
+        return currentUri;
+    }
+
+    public boolean needsContentRecovery(GeckoSession target) {
+        TabSessionState state = sessions.get(target);
+        return state != null && state.contentLost;
+    }
+
+    /** Reopen the documented closed session only for a user-requested load, never reload-loop. */
+    private void prepareActiveSessionForLoad() {
+        TabSessionState state = sessions.get(session);
+        if (state == null || (!state.contentLost && session.isOpen())) return;
+        view.releaseSession();
+        if (session.isOpen()) session.close();
+        session.open(runtime);
+        state.contentLost = false;
+        state.awaitingInitialLocation = true;
+        state.sessionState = null;
+        sessionState = null;
+        if (sessionConfigurer != null) sessionConfigurer.accept(session);
+        view.setSession(session);
+        activeStateApplied = false;
+        setActive(active);
+    }
+
     public void setSessionConfigurer(
         Consumer<GeckoSession> configurer,
         Consumer<GeckoSession> disposeListener
@@ -541,9 +598,11 @@ public final class GeckoEngineController {
         }
     }
 
-    public GeckoSession createTabSession() {
+    public GeckoSession createTabSession() { return createTabSession(false); }
+
+    public GeckoSession createTabSession(boolean privateMode) {
         ensureOpen();
-        GeckoSession created = createConfiguredSession();
+        GeckoSession created = createConfiguredSession(privateMode);
         created.setActive(false);
         created.setFocused(false);
         return created;
@@ -567,17 +626,25 @@ public final class GeckoEngineController {
             outgoingState.mediaSession.pause();
             outgoingState.mediaPlaying = false;
         }
-        session.flushSessionState();
-        session.setActive(false);
-        session.setFocused(false);
+        if (session.isOpen()) {
+            session.flushSessionState();
+            session.setActive(false);
+            session.setFocused(false);
+        }
         view.releaseSession();
 
         session = targetSession;
-        if (!session.isOpen()) {
+        if (!session.isOpen() && !needsContentRecovery(session)) {
             session.open(runtime);
+        }
+        if (!session.isOpen()) {
+            activeStateApplied = false;
+            syncTopLevelFromActiveState();
+            return;
         }
         view.setSession(session);
         activeStateApplied = true;
+        sessionActive = active;
         session.setActive(active);
         session.setFocused(active);
         syncTopLevelFromActiveState();
@@ -606,6 +673,20 @@ public final class GeckoEngineController {
         return fresh;
     }
 
+    /** Configure only the selected session; callers reload after changing an existing page. */
+    public void setDesktopMode(boolean desktop) {
+        ensureOpen();
+        applyDesktopMode(session, desktop);
+    }
+
+    static void applyDesktopMode(GeckoSession targetSession, boolean desktop) {
+        GeckoSessionSettings settings = targetSession.getSettings();
+        settings.setUserAgentMode(desktop ? GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            : GeckoSessionSettings.USER_AGENT_MODE_MOBILE);
+        settings.setViewportMode(desktop ? GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            : GeckoSessionSettings.VIEWPORT_MODE_MOBILE);
+    }
+
     public GeckoSession getSession() { ensureOpen(); return session; }
     public GeckoSession.SessionState getSessionState() {
         ensureOpen();
@@ -621,7 +702,7 @@ public final class GeckoEngineController {
 
     public void flushSessionState() {
         ensureOpen();
-        session.flushSessionState();
+        if (session.isOpen()) session.flushSessionState();
     }
 
     public void flushSessionState(GeckoSession targetSession) {
@@ -717,11 +798,12 @@ public final class GeckoEngineController {
         if (!https && !blank && !reader) {
             throw new SecurityException("Only valid HTTPS pages and internal reader pages are allowed");
         }
+        prepareActiveSessionForLoad();
         loadingUri = uri;
         TabSessionState state = sessions.get(session);
         if (state != null) {
             state.awaitingInitialLocation = https
-                && (state.currentUri == null || "about:blank".equals(state.currentUri));
+                && (state.awaitingInitialLocation || state.currentUri == null || "about:blank".equals(state.currentUri));
             state.loadingUri = uri;
             state.readerable = false;
         }
@@ -753,15 +835,24 @@ public final class GeckoEngineController {
         }
     }
 
-    public GeckoResult<Boolean> processBackPressed() { ensureOpen(); return session.processBackPressed(); }
-    public void exitFullScreen() { ensureOpen(); session.exitFullScreen(); }
+    public GeckoResult<Boolean> processBackPressed() { ensureOpen(); return session.isOpen() ? session.processBackPressed() : GeckoResult.fromValue(false); }
+    public void exitFullScreen() { ensureOpen(); if (session.isOpen()) session.exitFullScreen(); }
     public boolean isMediaPlaying() { return mediaPlaying; }
-    public void reload() { ensureOpen(); session.reload(); }
+    public void reload() {
+        ensureOpen();
+        if (needsContentRecovery(session)) { if (currentUri != null) loadUri(currentUri, false); }
+        else if (session.isOpen()) session.reload();
+    }
+    public void reloadBypassingCache() {
+        ensureOpen();
+        if (needsContentRecovery(session)) { if (currentUri != null) loadUri(currentUri, false); }
+        else if (session.isOpen()) session.reload(GeckoSession.LOAD_FLAGS_BYPASS_CACHE);
+    }
     public void stop() {
         ensureOpen();
         TabSessionState state = sessions.get(session);
         if (state != null) state.awaitingInitialLocation = false;
-        session.stop();
+        if (session.isOpen()) session.stop();
     }
     public void goBack() { ensureOpen(); if (canGoBack) session.goBack(); }
     public void goForward() { ensureOpen(); if (canGoForward) session.goForward(); }
@@ -773,9 +864,11 @@ public final class GeckoEngineController {
             if (activeState != null) activeState.mediaPlaying = false;
             updateMediaPlaying(false);
         }
-        if (activeStateApplied && this.active == active) return;
-        activeStateApplied = true;
         this.active = active;
+        if (!session.isOpen()) { activeStateApplied = false; return; }
+        if (activeStateApplied && sessionActive == active) return;
+        activeStateApplied = true;
+        sessionActive = active;
         session.setActive(active);
         session.setFocused(active);
     }
@@ -792,10 +885,11 @@ public final class GeckoEngineController {
     public GeckoResult<java.util.List<GeckoSession.PermissionDelegate.ContentPermission>> getSitePermissions(String uri) {
         ensureOpen();
         GeckoResult<java.util.List<GeckoSession.PermissionDelegate.ContentPermission>> result = new GeckoResult<>(mainHandler);
+        final boolean privateMode = session.getSettings().getUsePrivateMode();
         if (!storageHandler.post(() -> {
             if (closed) { mainHandler.post(() -> result.completeExceptionally(new IllegalStateException("Gecko engine is closed"))); return; }
             try {
-                runtime.getStorageController().getPermissions(uri, false).accept(
+                runtime.getStorageController().getPermissions(uri, privateMode).accept(
                     permissions -> mainHandler.post(() -> result.complete(permissions)),
                     error -> mainHandler.post(() -> result.completeExceptionally(error)));
             } catch (Throwable error) { mainHandler.post(() -> result.completeExceptionally(error)); }
@@ -903,6 +997,10 @@ public final class GeckoEngineController {
         activeStateApplied = false;
         setActive(active);
         TabSessionState state = sessions.get(session);
+        if (state != null && state.contentLost) {
+            state.contentLost = false;
+            if (sessionConfigurer != null) sessionConfigurer.accept(session);
+        }
         if (dataCleared) {
             sessionState = null;
             currentUri = "about:blank";

@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Test APK only. Exposes fixed synthetic bytes, never user files. -->
+        <provider android:name="io.github.souhelin.snav.UploadFixtureProvider"
+            android:authorities="io.github.souhelin.snav.test.uploadfixture"
+            android:exported="true" />
+    </application>
+</manifest>

@@ -212,7 +212,7 @@ public class BrowserChromeRegressionTest {
                 assertNotNull(homeSheet);
                 View homeRoot = homeSheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
                 assertNotNull(homeRoot);
-                for (String label : new String[]{"Extensões", "Histórico", "Favoritos", "Downloads", "Abas", "Configurar atalhos", "Ferramentas"}) {
+                for (String label : new String[]{"Extensões", "Histórico", "Favoritos", "Downloads", "Abas", "Configurar atalhos", "Configurações"}) {
                     assertNotNull("Esperado no menu inicial: " + label, findVisibleText(homeRoot, label));
                 }
                 for (String absent : new String[]{"Voltar", "Avançar", "Compartilhar", "Mais", "VPN", "Senhas", "Site de computador", "Entrar", "Imprimir"}) {
@@ -228,16 +228,18 @@ public class BrowserChromeRegressionTest {
                 View browserRoot = browserSheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
                 assertNotNull(browserRoot);
                 for (String label : new String[]{"Voltar", "Avançar", "Compartilhar",
-                    "Salvar nos favoritos", "Informações do site", "Modo de leitura",
+                    "Salvar nos favoritos", "Informações do site", "Modo de leitura", "Site de computador",
                     "Extensões", "Mais", "Histórico", "Favoritos", "Downloads", "Abas",
-                    "Configurar atalhos", "Ferramentas"}) {
+                    "Configurações"}) {
                     assertNotNull("Esperado no menu de navegação: " + label, findVisibleText(browserRoot, label));
                 }
+                assertNull("Atalhos devem ser configurados somente na tela inicial",
+                    findVisibleText(browserRoot, "Configurar atalhos"));
                 assertTrue("Ação de recarregar/parar deve estar visível",
                     findVisibleText(browserRoot, "Atualizar") != null || findVisibleText(browserRoot, "Parar") != null);
                 assertTrue("Badge do modo de leitura deve estar visível",
                     findVisibleText(browserRoot, "Desativado") != null || findVisibleText(browserRoot, "Ativado") != null);
-                for (String unsupported : new String[]{"VPN", "Senhas", "Site de computador", "Entrar", "Imprimir", "Salvar como PDF"}) {
+                for (String unsupported : new String[]{"VPN", "Senhas", "Entrar", "Imprimir", "Salvar como PDF"}) {
                     assertNull("Função inexistente no Snav não deve aparecer: " + unsupported, findVisibleText(browserRoot, unsupported));
                 }
                 assertNull(findVisibleText(browserRoot, "Gerenciar extensões"));
@@ -688,7 +690,7 @@ public class BrowserChromeRegressionTest {
 
                     privacyPill.performClick();
                     assertEquals(2, host.getChildCount());
-                    assertNotNull(findVisibleText(host.getChildAt(1), "Privacidade e conteúdo"));
+                    assertNotNull(findVisibleText(host.getChildAt(1), "Privacidade"));
                     assertNotNull(findVisibleText(host.getChildAt(1), "Proteção contra rastreamento"));
                     activity.onBackPressed();
                     assertEquals(1, host.getChildCount());

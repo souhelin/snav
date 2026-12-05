@@ -29,6 +29,11 @@ public final class RefreshAwareGeckoView extends GeckoView implements NestedScro
 
     public RefreshAwareGeckoView(Context context, AttributeSet attrs) {
         super(context, attrs);
+        // The browser translates this view with its dynamic toolbar. Gecko explicitly
+        // requires TextureView for transforms; SurfaceView can expose black/white buffers.
+        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW);
+        coverUntilFirstPaint(com.google.android.material.color.MaterialColors.getColor(
+            context, com.google.android.material.R.attr.colorSurface, android.graphics.Color.WHITE));
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         gesture = new PullGestureTracker(110f * getResources().getDisplayMetrics().density,
             touchSlop, ViewConfiguration.getLongPressTimeout());
