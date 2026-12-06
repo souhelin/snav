@@ -48,11 +48,14 @@ final class GeckoMediaPlayer extends SimpleBasePlayer {
             && e.duration < Long.MAX_VALUE / 1000000d ? (long) (e.duration * 1000000d) : C.TIME_UNSET;
         MediaItemData data = new MediaItemData.Builder(e.id).setMediaItem(item)
             .setIsSeekable(e.supports(MediaSession.Feature.SEEK_TO)).setDurationUs(durationUs).build();
+        // State is immutable: never retain e::positionMs, whose mutable baseline would also
+        // change the PREVIOUS state and hide native seeks from Media3's discontinuity detection.
+        long position = e.positionMs();
         return state.setAvailableCommands(commands.build()).setPlaylist(Collections.singletonList(data))
             .setCurrentMediaItemIndex(0).setPlaybackState(Player.STATE_READY)
             .setPlayWhenReady(e.playing, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
             .setPlaybackParameters(new PlaybackParameters((float) (e.rate > 0 && e.rate <= Float.MAX_VALUE ? e.rate : 1)))
-            .setContentBufferedPositionMs(e::positionMs).setContentPositionMs(e::positionMs).build();
+            .setContentBufferedPositionMs(PositionSupplier.getConstant(position)).setContentPositionMs(position).build();
     }
     @Override protected ListenableFuture<?> handleSetPlayWhenReady(boolean play) {
         if (play) { if (focus.acquire()) bridge.play(); }

@@ -134,6 +134,14 @@ public class BackgroundMediaTest {
                 GeckoMediaPlayer player = new GeckoMediaPlayer(bridge(), () -> true);
                 try {
                     assertTrue(player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD));
+                    int[] discontinuities = {0};
+                    player.addListener(new Player.Listener() {
+                        @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) { discontinuities[0]++; }
+                    });
+                    first.getMediaSessionDelegate().onPositionState(first, one, new Position(180, 42, 1));
+                    player.refresh();
+                    assertTrue("Native position changes must be published to OS controllers", discontinuities[0] > 0);
+                    assertEquals(42000, player.getCurrentPosition(), 250);
                     player.seekToNext(); player.seekToPrevious(); player.seekForward(); player.seekBack(); player.seekTo(32000);
                     assertEquals(1, one.next); assertEquals(1, one.previous);
                     assertEquals(1, one.forward); assertEquals(1, one.backward); assertEquals(32, one.seek, .001);
@@ -287,6 +295,10 @@ public class BackgroundMediaTest {
                 until(() -> notification() != null && "Snav test track 2".contentEquals(notification().extras.getCharSequence(Notification.EXTRA_TITLE)), "Metadata did not update");
                 controls.getTransportControls().skipToPrevious();
                 until(() -> reply.get().optInt("previous") == 1, "System previous-track did not reach Gecko");
+                controls.getTransportControls().seekTo(30000);
+                until(() -> time(reply) >= 30, "System absolute seek did not reach the native source");
+                until(() -> controls.getPlaybackState() != null && controls.getPlaybackState().getPosition() >= 29000
+                    && controls.getPlaybackState().getPosition() < 35000, "Native seek position was not published back to the OS session");
             } finally { shell("input keyevent KEYCODE_WAKEUP"); shell("wm dismiss-keyguard"); }
             scenario.moveToState(Lifecycle.State.RESUMED);
             // ActivityScenario resumes lifecycle callbacks but does not necessarily reorder the
