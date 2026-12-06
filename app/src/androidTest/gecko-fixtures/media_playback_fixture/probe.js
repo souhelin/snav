@@ -1,5 +1,15 @@
-// Test APK asset only. No production extension, JS bridge or playback policy exception.
+// Packaged only in emulator test APKs. Fixed synthetic audio/metadata, never user data.
 if (location.hash === '#snav-media-fixture') {
+  addEventListener('message', event => {
+    if (event.source !== window || event.origin !== location.origin || !event.data || !event.data.snavMediaFixture) return;
+    browser.runtime.sendNativeMessage('snavMediaFixture', event.data.snavMediaFixture).catch(() => {});
+  });
+  const script = document.createElement('script');
+  script.textContent = '(' + function nativeMediaPageFixture() {
+    const report = state => {
+      window.postMessage({snavMediaFixture: state}, location.origin);
+      return Promise.resolve();
+    };
  try {
   document.body.replaceChildren();
   const audio = document.createElement('audio');
@@ -35,10 +45,13 @@ if (location.hash === '#snav-media-fixture') {
   setInterval(() => {
     if (Number.isFinite(audio.duration)) navigator.mediaSession.setPositionState({ duration: audio.duration,
       position: audio.currentTime, playbackRate: audio.playbackRate });
-    browser.runtime.sendNativeMessage('snavMediaFixture', { ready:true, time:audio.currentTime, paused:audio.paused,
+    report( { ready:true, time:audio.currentTime, paused:audio.paused,
       next, previous, clicked, playError, readyState:audio.readyState, mediaError:audio.error ? audio.error.code : null, duration:audio.duration }).catch(() => {});
   }, 250);
  } catch (error) {
-   browser.runtime.sendNativeMessage('snavMediaFixture', {error:String(error)}).catch(() => {});
+   report( {error:String(error)}).catch(() => {});
  }
+  }.toString() + ')();';
+  document.documentElement.append(script);
+  script.remove();
 }

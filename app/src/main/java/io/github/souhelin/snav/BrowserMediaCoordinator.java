@@ -69,7 +69,10 @@ final class BrowserMediaCoordinator {
     private Entry owner;
     private BrowserMediaCoordinator(Context context) { this.context = context; }
     Entry owner() { return owner; }
-    void register(GeckoSession tab) { entries.put(tab, new Entry(tab)); }
+    void register(GeckoSession tab) {
+        unregister(tab); // Also invalidate a closed/reopened session even when Gecko delivered no onKill.
+        entries.put(tab, new Entry(tab));
+    }
     boolean valid(Entry e) { return e != null && entries.get(e.tab) == e && e.tab.isOpen() && e.media != null; }
     private Entry entry(GeckoSession tab, MediaSession media) {
         Entry e = entries.get(tab);

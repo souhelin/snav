@@ -236,6 +236,7 @@ public class BackgroundMediaTest {
             scenario.onActivity(a -> { View view = a.findViewById(R.id.geckoview); view.getLocationOnScreen(xy); xy[0] += view.getWidth()/2; xy[1] += view.getHeight()/2; });
             tap(xy);
             untilPlayback(reply);
+            until(() -> notification() != null && "Snav test track 1".contentEquals(notification().extras.getCharSequence(Notification.EXTRA_TITLE)), "Real page MediaSession metadata did not replace the initial fallback title");
             Notification n = notification();
             assertEquals("Snav test track 1", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString());
             assertEquals("example.com", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString());
