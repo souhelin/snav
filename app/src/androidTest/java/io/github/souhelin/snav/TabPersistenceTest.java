@@ -147,7 +147,9 @@ public class TabPersistenceTest {
     }
 
     @Test public void corruptedCheckpointCannotRestoreAndMetadataStillLoads() throws Exception {
+        String[] savedId = new String[1];
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(a -> savedId[0] = (String) field(tabs(a).get(0), "id"));
             checkpoint(scenario);
         }
         // Drain the destruction checkpoint before simulating corruption.
@@ -155,14 +157,21 @@ public class TabPersistenceTest {
         TabStateStore store = new TabStateStore(PrivateBrowsingTest.context());
         store.load(entries -> drained.countDown()); assertTrue(drained.await(30, TimeUnit.SECONDS));
         File file = new File(PrivateBrowsingTest.context().getNoBackupFilesDir(), "tab-checkpoints-v1.enc");
-        try (FileOutputStream output = new FileOutputStream(file)) { output.write(new byte[]{1, 2, 3}); }
+        byte[] tampered = new byte[(int) file.length()];
+        try (FileInputStream input = new FileInputStream(file)) { assertEquals(tampered.length, input.read(tampered)); }
+        assertTrue(tampered.length > 29);
+        tampered[tampered.length - 1] ^= 1; // Real GCM authentication failure, not just malformed JSON.
+        try (FileOutputStream output = new FileOutputStream(file)) { output.write(tampered); }
         CountDownLatch loaded = new CountDownLatch(1);
         AtomicReference<Map<String, TabStateStore.Entry>> result = new AtomicReference<>();
         store.load(entries -> { result.set(entries); loaded.countDown(); });
         assertTrue(loaded.await(30, TimeUnit.SECONDS)); assertTrue(result.get().isEmpty());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             await(scenario, a -> !(Boolean) field(tabs(a).get(0), "restorePending"), "Corruption stalled restoration");
-            scenario.onActivity(a -> assertEquals(1, tabs(a).size()));
+            scenario.onActivity(a -> {
+                assertEquals(1, tabs(a).size());
+                assertEquals(savedId[0], field(tabs(a).get(0), "id"));
+            });
         }
         store.close();
     }
@@ -175,6 +184,7 @@ public class TabPersistenceTest {
                 normal[0] = (String) field(tabs(a).get(0), "id");
                 PrivateBrowsingTest.open(a); secret[0] = (String) field(tabs(a).get(1), "id");
             });
+            load(scenario, "https://example.com/#snav-persist-private");
             Map<String, TabStateStore.Entry> entries = checkpoint(scenario);
             assertTrue(entries.containsKey(normal[0])); assertFalse(entries.containsKey(secret[0]));
             scenario.onActivity(a -> { a.closePrivateBrowsing(); call(a, "closeAllBrowserTabs"); });

@@ -10,7 +10,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'android-emulator-tests.sh'
 
 
 class AndroidEmulatorScriptTest(unittest.TestCase):
-    def run_script(self, gradle_exit=0, adb_exit=0):
+    def run_script(self, gradle_exit=0, adb_exit=0, phase_failure=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binaries = root / 'bin'
@@ -23,7 +23,8 @@ class AndroidEmulatorScriptTest(unittest.TestCase):
             adb.write_text('''#!/bin/sh
 echo "adb $*" >> "$TEST_COMMANDS"
 case "$*" in
-  *"am instrument"*) echo "OK (1 test)" ;;
+  *"am instrument"*)
+    if [ "$TEST_PHASE_FAILURE" = 1 ]; then echo "FAILURES!!!"; else echo "OK (1 test)"; fi ;;
   *"pidof"*) echo "1234" ;;
   *) echo "mCurrentFocus=fixture mWakefulness=Awake" ;;
 esac
@@ -42,7 +43,8 @@ exit "$TEST_GRADLE_EXIT"
                 ['bash', str(SCRIPT)], cwd=root, capture_output=True, text=True,
                 env={**os.environ, 'PATH': str(binaries) + os.pathsep + os.environ['PATH'],
                      'RUNNER_TEMP': directory, 'TEST_COMMANDS': str(commands),
-                     'TEST_ADB_EXIT': str(adb_exit), 'TEST_GRADLE_EXIT': str(gradle_exit)},
+                     'TEST_ADB_EXIT': str(adb_exit), 'TEST_GRADLE_EXIT': str(gradle_exit),
+                     'TEST_PHASE_FAILURE': '1' if phase_failure else '0'},
             )
             return result, commands.read_text(encoding='utf-8').splitlines()
 
@@ -66,6 +68,12 @@ exit "$TEST_GRADLE_EXIT"
         self.assertIn('adb shell dumpsys power', commands)
         self.assertIn('mCurrentFocus=fixture', result.stdout)
         self.assertIn('::error::', result.stdout)
+
+    def test_process_phase_failure_is_not_hidden_by_successful_gradle(self):
+        result, commands = self.run_script(phase_failure=True)
+        self.assertEqual(1, result.returncode)
+        self.assertIn('Native tab process-restoration phase seed failed', result.stdout)
+        self.assertFalse(any('TabProcessDeathTest#restore' in command for command in commands))
 
     def test_failed_device_preparation_stops_before_tests(self):
         result, commands = self.run_script(adb_exit=9)

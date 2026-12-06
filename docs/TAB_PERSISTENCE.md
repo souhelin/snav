@@ -74,7 +74,9 @@ O snapshot nativo pode conter dados sensíveis de navegação/formulários. Por 
 
 - `TabStateStoreUrlTest`: unitários de validação de URLs/metadados.
 - `TabPersistenceTest`: histórico real após recriação da Activity, IDs/migração,
-  seleção/desktop, corrupção com fallback, exclusão de privados e limpeza.
+  seleção/desktop, adulteração GCM com fallback, exclusão de estados privados
+  realmente carregados, limpeza e prioridade de navegação do usuário sobre uma
+  leitura de restauração pendente.
 - `TabProcessDeathTest`: fases separadas `seed`/`restore`, executadas pelo script
   `tab-process-restore-test.sh` num emulador descartável. Entre as fases o host
   relança o aplicativo fora do runner e envia SIGKILL ao PID principal real.
