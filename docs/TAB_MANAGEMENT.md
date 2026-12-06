@@ -24,7 +24,7 @@ indicadores de carregamento ou otimizações de captura).
 - **Duplicar aba atual:** no menu existente de abas. Cria uma nova aba/sessão pelo
   controlador existente, no mesmo modo normal/privado e com o modo desktop da
   origem. Copia o último `SessionState` nativo disponível em memória; sem estado
-  disponível, abre a URL. Não compartilha a sessão nem a miniatura da origem.
+  correspondente à URL atual, abre a URL (não restaura um documento anterior). Não compartilha a sessão nem a miniatura da origem.
 - **Fechar outras abas:** mantém a sessão exata selecionada e encerra todas as
   demais, inclusive privadas, pelos caminhos nativos de descarte já existentes.
 - **Reabrir última aba fechada:** no mesmo menu, quando houver uma aba normal

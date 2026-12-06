@@ -25,6 +25,7 @@ class TabManagementPolicyTest(unittest.TestCase):
         self.assertIn('recentlyClosedTabs.size() > 12', remember)
         copy = method('private BrowserTab copyBrowserTab(', 'private void rememberClosedBrowserTab(')
         self.assertIn('new GeckoSession.SessionState(state)', copy)
+        self.assertIn('java.util.Objects.equals(url, state.get(currentIndex).getUri())', copy)
         self.assertNotIn('copy.geckoSession =', copy)
         self.assertNotIn('copy.thumbnail =', copy)
         persist = method('private void persistBrowserTabs()', 'private Runnable activeTabsRefreshCallback')

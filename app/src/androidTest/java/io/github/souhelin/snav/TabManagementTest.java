@@ -297,7 +297,21 @@ public class TabManagementTest {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(a -> { sessions[0] = engine(a).getSession(); engine(a).loadUri(first, false); });
             await(scenario, a -> first.equals(engine(a).getCurrentUri()) && !engine(a).isPageLoading(sessions[0]), "First page did not load");
-            scenario.onActivity(a -> engine(a).loadUri(second, false));
+            await(scenario, a -> snapshotAt(engine(a).getSessionState(), first), "First native snapshot did not arrive");
+            scenario.onActivity(a -> {
+                try {
+                    // A genuinely native but stale snapshot must not replace a newer URL.
+                    Class<?> type = tabs(a).get(0).getClass();
+                    java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor(
+                        String.class, String.class, GeckoSession.SessionState.class);
+                    constructor.setAccessible(true);
+                    Object stale = constructor.newInstance("New document", second, engine(a).getSessionState());
+                    Object copy = PrivateBrowsingTest.invoke(a, "copyBrowserTab", new Class<?>[]{type}, stale);
+                    assertEquals(second, field(copy, "url")); assertNull(field(copy, "state"));
+                    assertNull(session(copy));
+                } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+                engine(a).loadUri(second, false);
+            });
             await(scenario, a -> {
                 GeckoSession.SessionState state = engine(a).getSessionState();
                 return second.equals(engine(a).getCurrentUri()) && engine(a).canGoBack()

@@ -3650,6 +3650,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             String current = geckoEngine.getCurrentUri(source.geckoSession);
             if (current != null && !current.isEmpty()) url = current;
         }
+        // Gecko reports state asynchronously. Never restore an older document
+        // over the URL the user actually duplicated/closed; use the URL fallback.
+        if (state != null) {
+            int currentIndex = state.isEmpty() ? -1 : state.getCurrentIndex();
+            if (currentIndex < 0 || currentIndex >= state.size()
+                || !java.util.Objects.equals(url, state.get(currentIndex).getUri())) state = null;
+        }
         BrowserTab copy = new BrowserTab(source.title, url,
             state == null ? null : new GeckoSession.SessionState(state));
         copy.desktopMode = source.desktopMode;
