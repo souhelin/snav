@@ -146,6 +146,38 @@ public class TabPersistenceTest {
         } finally { release.countDown(); }
     }
 
+    @Test public void switchingTabsBeforeDiskReadStillRestoresTheAlreadyCreatedSessions() throws Exception {
+        String first = "https://example.com/#snav-persist-delayed-first", second = "https://example.com/#snav-persist-delayed-second";
+        JSONArray saved = new JSONArray();
+        for (String url : new String[]{first, second}) saved.put(new JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("url", url));
+        PrivateBrowsingTest.context().getSharedPreferences("Dados", 0).edit().putString("browser_tabs_v1", saved.toString())
+            .putInt("browser_active_tab_v1", 0).remove("browser_active_tab_id_v2").commit();
+        java.lang.reflect.Field io = TabStateStore.class.getDeclaredField("IO"); io.setAccessible(true);
+        CountDownLatch blocked = new CountDownLatch(1), release = new CountDownLatch(1);
+        ((java.util.concurrent.ExecutorService) io.get(null)).execute(() -> {
+            blocked.countDown();
+            try { release.await(30, TimeUnit.SECONDS); }
+            catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+        });
+        assertTrue(blocked.await(30, TimeUnit.SECONDS));
+        GeckoSession[] original = new GeckoSession[1];
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(a -> {
+                original[0] = engine(a).getSession();
+                call(a, "switchBrowserTab", 1);
+                assertTrue((Boolean) field(tabs(a).get(1), "restorePending"));
+            });
+            release.countDown();
+            await(scenario, a -> at(a, second), "Selected pending tab did not restore");
+            scenario.onActivity(a -> call(a, "switchBrowserTab", 0));
+            await(scenario, a -> at(a, first), "Already-created background session stayed blank after disk read");
+            scenario.onActivity(a -> {
+                assertSame(original[0], engine(a).getSession());
+                assertFalse((Boolean) field(tabs(a).get(0), "needsRestore"));
+            });
+        } finally { release.countDown(); }
+    }
+
     @Test public void corruptedCheckpointCannotRestoreAndMetadataStillLoads() throws Exception {
         String[] savedId = new String[1];
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {

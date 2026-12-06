@@ -243,6 +243,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     BrowserTab tab = new BrowserTab(item.getString("title"), item.getString("url"), null);
                     tab.id = restoredTabId(item.getString("id"));
                     tab.restorePending = true;
+                    tab.needsRestore = true;
                     tab.desktopMode = item.getBoolean("desktop_mode", false);
                     browserTabs.add(tab);
 				}
@@ -371,6 +372,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 	private static final class BrowserTab {
         String id = java.util.UUID.randomUUID().toString();
         boolean restorePending;
+        boolean needsRestore;
 		String title;
 		String url;
 		GeckoSession.SessionState state;
@@ -3222,6 +3224,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     url.isEmpty() ? null : url, null);
                 tab.id = restoredTabId(item.optString("id"));
                 tab.restorePending = true;
+                tab.needsRestore = true;
                 tab.desktopMode = item.optBoolean("desktop_mode", false);
                 browserTabs.add(tab);
             }
@@ -3284,7 +3287,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         for (BrowserTab tab : browserTabs) {
             if (tab.privateMode) continue;
             GeckoSession.SessionState state = tab.state;
-            if (!tab.restorePending && geckoEngine != null && geckoEngine.ownsSession(tab.geckoSession)) {
+            if (!tab.restorePending && !tab.needsRestore && geckoEngine != null && geckoEngine.ownsSession(tab.geckoSession)) {
                 GeckoSession.SessionState latest = geckoEngine.getSessionState(tab.geckoSession);
                 if (latest != null) state = latest;
             }
@@ -3316,6 +3319,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 
     private void loadRestoredBrowserTab(BrowserTab tab) {
         if (tab.restorePending) return;
+        tab.needsRestore = false;
         if (TabStateStore.matches(tab.state, tab.url)) geckoEngine.restoreState(tab.state, tab.url);
         else if (tab.url != null && tab.url.startsWith("https://")) loadUrlWithPrivacyHeaders(tab.url);
     }
@@ -3611,7 +3615,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         if (index == activeBrowserTab) {
             BrowserTab same = browserTabs.get(index);
-            if (same.geckoSession == null || !geckoEngine.ownsSession(same.geckoSession)) {
+            if (same.needsRestore || same.geckoSession == null || !geckoEngine.ownsSession(same.geckoSession)) {
                 activateSelectedBrowserTab(same);
                 return;
             }
@@ -3647,7 +3651,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         failedPageUrl = null;
         if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
 
-        if (newlyCreatedSession) loadRestoredBrowserTab(target);
+        if (newlyCreatedSession || target.needsRestore) loadRestoredBrowserTab(target);
 
         String sessionUri = geckoEngine.getCurrentUri(target.geckoSession);
         String effectiveUrl = (sessionUri != null && !sessionUri.isEmpty()) ? sessionUri : target.url;
@@ -3801,6 +3805,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             BrowserTab only = browserTabs.get(0);
             only.id = java.util.UUID.randomUUID().toString();
             only.restorePending = false;
+            only.needsRestore = false;
             only.title = "Nova aba";
             only.url = null;
             only.state = null;
@@ -7571,8 +7576,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 	private void loadUrlWithPrivacyHeaders(String url) {
 		if (geckoEngine == null || url == null) return;
         // A user request wins immediately, even before Gecko emits onPageStart.
-        if (!browserTabs.isEmpty() && browserTabs.get(activeBrowserTab).restorePending) {
+        if (!browserTabs.isEmpty() && (browserTabs.get(activeBrowserTab).restorePending || browserTabs.get(activeBrowserTab).needsRestore)) {
             browserTabs.get(activeBrowserTab).restorePending = false;
+            browserTabs.get(activeBrowserTab).needsRestore = false;
             browserTabs.get(activeBrowserTab).state = null;
         }
         try {
@@ -8675,7 +8681,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             new GeckoEngineController.Listener() {
                 @Override public void onSessionStateChanged(GeckoSession source, GeckoSession.SessionState state) {
                     for (BrowserTab tab : browserTabs) {
-                        if (tab.geckoSession == source && !tab.privateMode && !tab.restorePending) {
+                        if (tab.geckoSession == source && !tab.privateMode && !tab.restorePending && !tab.needsRestore) {
                             tab.state = state == null ? null : new GeckoSession.SessionState(state);
                             persistBrowserTabs();
                             break;
@@ -8684,7 +8690,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                 }
                 @Override public void onDocumentStarted(GeckoSession source, String uri) {
                     if (!"about:blank".equals(uri)) for (BrowserTab tab : browserTabs)
-                        if (tab.geckoSession == source) tab.restorePending = false;
+                        if (tab.geckoSession == source) { tab.restorePending = false; tab.needsRestore = false; }
                     if (geckoEngine != null && source == geckoEngine.getSession()) dismissWebContextMenu();
                     translationDocumentEpoch++;
                     if (translationOffers != null) translationOffers.navigationStarted(source, uri);
@@ -8795,7 +8801,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     boolean changed = false;
                     for (BrowserTab tab : browserTabs) {
                         if (tab.geckoSession == tabSession) {
-                            if (tab.restorePending) break;
+                            if (tab.restorePending || tab.needsRestore) break;
                             if (uri != null && !uri.isEmpty() && !"about:blank".equals(uri) && !uri.equals(tab.url)) {
                                 tab.url = uri;
                                 changed = true;
