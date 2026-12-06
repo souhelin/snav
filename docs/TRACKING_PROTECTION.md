@@ -14,7 +14,13 @@ Foi corrigido para `https://itisatracker.org/tracker.js`, que consta em
 `LookupCache.cpp` e é terceiro em relação a todos os documentos do fixture.
 Mantidas as asserções de bloqueio real, exceção e estatísticas privadas. O teste
 de ícones agora navega à seção de proteção e verifica os símbolos shield/cookie
-nos destinos reais, sem alterar a interface. Nova rodada do CI pendente.
+nos destinos reais, sem alterar a interface. A [rodada 47594832556](https://github.com/souhelin/snav/actions/runs/47594832556)
+passou nesses probes, mas revelou a obtenção indevida do `StorageController`
+no worker de exceções (`getStorageController` exige UI thread). O controller
+agora é capturado uma vez na inicialização, como o `ContentBlockingController`,
+e reutilizado nas consultas/limpezas com seus contratos próprios de thread.
+Adicionados teste estático de regressão e consulta nativa por origem após criar
+uma exceção. Nova rodada do CI pendente.
 
 Dependência mantida sem atualização: `org.mozilla.geckoview:geckoview:161.0.20261130185826`.
 APIs conferidas nas fontes oficiais e no `api.txt` da tag `FIREFOX_161_0_RELEASE`.
@@ -24,7 +30,7 @@ Gecko foi utilizada; as chaves `etp_*` são preferências locais do **Snav**.
 
 ### Verificações executadas neste ambiente
 
-- 26 testes Python de políticas/infraestrutura: **passaram**, incluindo seis
+- 27 testes Python de políticas/infraestrutura: **passaram**, incluindo sete
   verificações de contratos de fonte para esta integração. Não executam o Gecko.
 - 62 fontes Java analisados sintaticamente; 84 XML e manifests JSON dos fixtures
   analisados: **passaram**. Não equivalem a compilação Android.

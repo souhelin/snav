@@ -103,6 +103,7 @@ public final class GeckoEngineController {
     private boolean javaScriptEnabled;
     private final android.content.SharedPreferences trackingPreferences;
     private final org.mozilla.geckoview.ContentBlockingController contentBlockingController;
+    private final StorageController storageController;
     private MediaSession mediaSession;
     private boolean mediaPlaying;
     private boolean canGoBack;
@@ -144,6 +145,9 @@ public final class GeckoEngineController {
 
         trackingPolicy.apply(runtime.getSettings());
         contentBlockingController = runtime.getContentBlockingController();
+        // Runtime controller getters are @UiThread; the controller operations below
+        // have their own @AnyThread/@HandlerThread contracts. Never fetch it in a worker.
+        storageController = runtime.getStorageController();
         mainHandler = new Handler(Looper.getMainLooper());
         storageThread = new HandlerThread("SnavGeckoStorage");
         storageThread.start();
@@ -681,7 +685,7 @@ public final class GeckoEngineController {
             if (candidate.getSettings().getUsePrivateMode()) return;
         }
         if (privateContextId != null) {
-            runtime.getStorageController().clearDataForSessionContext(privateContextId);
+            storageController.clearDataForSessionContext(privateContextId);
             privateContextId = null;
         }
     }
@@ -879,7 +883,7 @@ public final class GeckoEngineController {
                 || permission.permission != GeckoSession.PermissionDelegate.PERMISSION_TRACKING
                 || !sameHttpsHost(permission.uri, getCurrentUri(source)))
             throw new IllegalStateException("The tracking document changed");
-        runtime.getStorageController().setPermission(permission, excepted
+        storageController.setPermission(permission, excepted
             ? GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW : GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
     }
 
@@ -904,7 +908,7 @@ public final class GeckoEngineController {
     }
 
     public GeckoResult<java.util.List<GeckoSession.PermissionDelegate.ContentPermission>> getTrackingExceptions() {
-        return trackingQuery(() -> runtime.getStorageController().getAllPermissions().map(permissions -> {
+        return trackingQuery(() -> storageController.getAllPermissions().map(permissions -> {
             java.util.List<GeckoSession.PermissionDelegate.ContentPermission> result = new ArrayList<>();
             for (GeckoSession.PermissionDelegate.ContentPermission permission : permissions)
                 if (!permission.privateMode && permission.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING
@@ -976,7 +980,7 @@ public final class GeckoEngineController {
         if (!storageHandler.post(() -> {
             if (closed) { mainHandler.post(() -> result.completeExceptionally(new IllegalStateException("Gecko engine is closed"))); return; }
             try {
-                runtime.getStorageController().getPermissions(uri, contextId, privateMode).accept(
+                storageController.getPermissions(uri, contextId, privateMode).accept(
                     permissions -> mainHandler.post(() -> result.complete(permissions)),
                     error -> mainHandler.post(() -> result.completeExceptionally(error)));
             } catch (Throwable error) { mainHandler.post(() -> result.completeExceptionally(error)); }
@@ -986,7 +990,7 @@ public final class GeckoEngineController {
 
     public void setSitePermission(GeckoSession.PermissionDelegate.ContentPermission permission, int value) {
         ensureOpen();
-        runtime.getStorageController().setPermission(permission, value);
+        storageController.setPermission(permission, value);
     }
 
     public GeckoResult<Void> clearSiteData(String host) {
@@ -1030,7 +1034,7 @@ public final class GeckoEngineController {
                 }
                 final GeckoResult<Void> clearing;
                 try {
-                    StorageController storage = runtime.getStorageController();
+                    StorageController storage = storageController;
                     clearing = allHosts ? storage.clearData(flags) : storage.clearDataFromHost(host, flags);
                 } catch (final Throwable error) {
                     mainHandler.post(new Runnable() {

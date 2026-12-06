@@ -139,6 +139,9 @@ public class TrackingProtectionGeckoTest {
                 assertEquals("Site exception still blocked the same tracker", 0, page.blocked.get());
                 assertTrue(await(harness.main, () -> harness.engine.getTrackingExceptions()).stream()
                     .anyMatch(p -> p.uri.contains("example.com")));
+                assertTrue(await(harness.main, () -> harness.engine.getSitePermissions("https://example.com/")).stream()
+                    .anyMatch(p -> p.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING
+                        && p.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW));
                 harness.scenario.recreate();
                 harness.scenario.onActivity(activity -> harness.engine = TrackingProtectionTest.engine(activity));
                 Page restored = harness.page();

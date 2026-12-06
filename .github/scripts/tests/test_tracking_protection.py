@@ -43,7 +43,7 @@ class TrackingProtectionPolicyTest(unittest.TestCase):
         method = ENGINE.split('public void setTrackingException(', 1)[1].split('private static boolean sameHttpsHost', 1)[0]
         self.assertIn('permission != getTrackingPermission(source)', method)
         self.assertIn('PERMISSION_TRACKING', method)
-        self.assertIn('runtime.getStorageController().setPermission(permission', method)
+        self.assertIn('storageController.setPermission(permission', method)
         for forbidden in ('setUseTrackingProtection(false)', 'setAntiTracking(', 'fromJson(', 'setPrivateBrowsingPermanentPermission('):
             self.assertNotIn(forbidden, method)
         self.assertIn('state.trackingPermission = permission;', ENGINE)
@@ -51,6 +51,16 @@ class TrackingProtectionPolicyTest(unittest.TestCase):
         self.assertIn('!permission.privateMode', ENGINE.split('getTrackingExceptions()', 1)[1])
         self.assertIn('contentBlockingController.sumAllTrackingDbEvents()', ENGINE)
         self.assertIn('contentBlockingController.clearTrackingDb()', ENGINE)
+
+    def test_runtime_controller_is_obtained_on_ui_before_workers_are_created(self):
+        constructor = ENGINE.split('public GeckoEngineController(', 1)[1].split('private GeckoSession createConfiguredSession()', 1)[0]
+        self.assertEqual(1, ENGINE.count('runtime.getStorageController()'))
+        self.assertIn('storageController = runtime.getStorageController();', constructor)
+        self.assertLess(constructor.index('storageController = runtime.getStorageController();'),
+                        constructor.index('storageThread.start();'))
+        self.assertIn('trackingQuery(() -> storageController.getAllPermissions()', ENGINE)
+        self.assertIn('storageController.getPermissions(uri, contextId, privateMode)', ENGINE)
+        self.assertIn('StorageController storage = storageController;', ENGINE)
 
     def test_each_custom_option_has_a_supported_control_and_no_old_duplicate_master(self):
         keys = re.search(r'String\[\] KEYS = \{(.*?)\};', POLICY).group(1)
