@@ -74,3 +74,24 @@ Execução local de `./gradlew :app:testDebugUnitTest :app:assembleDebug
 :app:connectedDebugAndroidTest` tentada: bloqueada antes da compilação por falta
 de Java/JAVA_HOME neste ambiente. Resultados Android devem ser conferidos na
 rodada do CI correspondente; não são inferidos de testes estáticos.
+
+### Resultado confirmado no CI
+
+Código validado: **`95f7df7`**.
+
+- [Android PR verification — push 47637709412](https://github.com/souhelin/snav/actions/runs/47637709412):
+  `verify`, `material-legacy` (API 29) e suíte completa `emulator` (API 35) passaram.
+- [Android PR verification — PR 47637713109, tentativa 2](https://github.com/souhelin/snav/actions/runs/47637713109/attempts/2):
+  todos os jobs passaram. A primeira tentativa teve timeouts HTTPS externos tanto
+  nos testes existentes de armazenamento/rastreamento quanto no teste novo de
+  histórico; o job foi reexecutado **sem alteração de código ou asserções** e passou.
+  A dependência desses testes de rede externa continua sendo uma limitação do CI.
+- [GeckoView Android build 47637713112](https://github.com/souhelin/snav/actions/runs/47637713112): passou.
+- Os **8 testes novos** de `TabManagementTest` passaram na suíte API 35, incluindo
+  arraste real, histórico nativo e rejeição de snapshot de documento anterior.
+  O job API 29 continua exercitando sua seleção preexistente de testes; não se
+  afirma que os novos testes de abas rodaram também nessa API.
+- Localmente: **33 testes Python passaram** (5 novos de política de abas),
+  análise sintática de 63 Java/84 XML e verificação de whitespace dos arquivos
+  desta alteração passaram. Build/unitários Android foram confirmados pelo CI,
+  não pelo parser local. Permanecem avisos não fatais de depreciação das Actions.
