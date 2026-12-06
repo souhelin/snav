@@ -1,5 +1,6 @@
 // Test APK asset only. No production extension, JS bridge or playback policy exception.
 if (location.hash === '#snav-media-fixture') {
+ try {
   document.body.replaceChildren();
   const audio = document.createElement('audio');
   const sampleRate = 8000, samples = sampleRate * 120;
@@ -15,7 +16,7 @@ if (location.hash === '#snav-media-fixture') {
   let track = 1, next = 0, previous = 0;
   const metadata = () => {
     navigator.mediaSession.metadata = new MediaMetadata({ title: `Snav test track ${track}`, artist: 'Fixture artist',
-      artwork: [{src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN0cAAAAASUVORK5CYII=', sizes:'1x1', type:'image/png'}] });
+      artwork: [{src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGNQSEigKWIYtWDUglELRi0YtWDUglELRi0YtWDUglELhooFAEpogC5nJ0scAAAAAElFTkSuQmCC', sizes:'32x32', type:'image/png'}] });
   };
   metadata();
   navigator.mediaSession.setActionHandler('play', () => audio.play());
@@ -30,10 +31,14 @@ if (location.hash === '#snav-media-fixture') {
   Object.assign(start.style, {position:'fixed', inset:'0', width:'100%', height:'100%', zIndex:'2147483647'});
   start.onclick = () => { audio.play().catch(() => {}); start.remove(); };
   document.body.append(start);
+  audio.onended = () => document.body.append(start);
   setInterval(() => {
     if (Number.isFinite(audio.duration)) navigator.mediaSession.setPositionState({ duration: audio.duration,
       position: audio.currentTime, playbackRate: audio.playbackRate });
     browser.runtime.sendNativeMessage('snavMediaFixture', { ready:true, time:audio.currentTime, paused:audio.paused,
       next, previous, duration:audio.duration }).catch(() => {});
   }, 250);
+ } catch (error) {
+   browser.runtime.sendNativeMessage('snavMediaFixture', {error:String(error)}).catch(() => {});
+ }
 }

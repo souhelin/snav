@@ -6,6 +6,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.SimpleBasePlayer;
 import androidx.media3.common.util.UnstableApi;
 import com.google.common.util.concurrent.Futures;
@@ -50,7 +51,8 @@ final class GeckoMediaPlayer extends SimpleBasePlayer {
         return state.setAvailableCommands(commands.build()).setPlaylist(Collections.singletonList(data))
             .setCurrentMediaItemIndex(0).setPlaybackState(Player.STATE_READY)
             .setPlayWhenReady(e.playing, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
-            .setContentPositionMs(e::positionMs).build();
+            .setPlaybackParameters(new PlaybackParameters((float) (e.rate > 0 && e.rate <= Float.MAX_VALUE ? e.rate : 1)))
+            .setContentBufferedPositionMs(e::positionMs).setContentPositionMs(e::positionMs).build();
     }
     @Override protected ListenableFuture<?> handleSetPlayWhenReady(boolean play) {
         if (play) { if (focus.acquire()) bridge.play(); }

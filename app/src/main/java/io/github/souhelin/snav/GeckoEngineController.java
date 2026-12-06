@@ -685,10 +685,7 @@ public final class GeckoEngineController {
     public void closeTabSession(GeckoSession tabSession) {
         if (closed || tabSession == null || tabSession == session) return;
         mediaCoordinator.unregister(tabSession);
-        TabSessionState removed = sessions.remove(tabSession);
-        if (removed != null && removed.mediaSession != null) {
-            removed.mediaSession.pause();
-        }
+        sessions.remove(tabSession);
         if (sessionDisposeListener != null) {
             sessionDisposeListener.accept(tabSession);
         }

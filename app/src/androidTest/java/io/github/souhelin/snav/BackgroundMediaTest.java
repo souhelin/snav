@@ -188,6 +188,14 @@ public class BackgroundMediaTest {
         assertTrue(controller.dispatchMediaButtonEvent(new KeyEvent(KeyEvent.ACTION_UP, key)));
     }
 
+    private static void tap(int[] xy) {
+        long now = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(now, now + (action == MotionEvent.ACTION_UP ? 80 : 0), action, xy[0], xy[1], 0);
+            InstrumentationRegistry.getInstrumentation().getUiAutomation().injectInputEvent(event, true); event.recycle();
+        }
+    }
+
     @Test public void realGeckoAudioContinuesBackgroundAndScreenOffWithOsControlsMetadataAndAudioFocus() throws Exception {
         HandlerThread worker = new HandlerThread("SnavMediaFixture"); worker.start(); Handler handler = new Handler(worker.getLooper());
         WebExtension fixture = null; WebExtensionController addons = null;
@@ -210,19 +218,23 @@ public class BackgroundMediaTest {
                 engine(a).loadUri("https://example.com/#snav-media-fixture", false);
             });
             until(() -> reply.get() != null, "Real media fixture did not load over HTTPS");
+            assertFalse("Native fixture error: " + reply.get(), reply.get().has("error"));
             int[] xy = new int[2];
             scenario.onActivity(a -> { View view = a.findViewById(R.id.geckoview); view.getLocationOnScreen(xy); xy[0] += view.getWidth()/2; xy[1] += view.getHeight()/2; });
-            long now = SystemClock.uptimeMillis();
-            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
-                MotionEvent event = MotionEvent.obtain(now, now + (action == MotionEvent.ACTION_UP ? 80 : 0), action, xy[0], xy[1], 0);
-                InstrumentationRegistry.getInstrumentation().getUiAutomation().injectInputEvent(event, true); event.recycle();
-            }
+            tap(xy);
             until(() -> playing(reply) && notification() != null, "Gecko did not start real audio / Media3 notification");
             Notification n = notification();
             assertEquals("Snav test track 1", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString());
             assertEquals("example.com", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString());
             assertNotNull(n.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION));
             MediaController controls = new MediaController(PrivateBrowsingTest.context(), n.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION));
+            AtomicReference<Boolean> artwork = new AtomicReference<>(false);
+            until(() -> { main(() -> artwork.set(bridge().owner() != null && bridge().owner().artworkData != null)); return artwork.get(); }, "Available Gecko artwork was not bridged");
+            until(() -> notification() != null && notification().getLargeIcon() != null, "Media3 did not publish artwork");
+            double beforeSwitch = time(reply);
+            scenario.onActivity(a -> call(a, "createBrowserTab"));
+            until(() -> time(reply) > beforeSwitch + .5, "Switching tabs stopped the playing source");
+            scenario.onActivity(a -> call(a, "closeBrowserTab", 1));
             double foregroundTime = time(reply);
             scenario.moveToState(Lifecycle.State.CREATED); // Actual Activity onPause/onStop, native engine inactive.
             until(() -> time(reply) > foregroundTime + 1.5, "Native audio stopped when the Activity went into background");
@@ -253,8 +265,23 @@ public class BackgroundMediaTest {
                 AtomicReference<Boolean> interrupted = new AtomicReference<>(false);
                 until(() -> { main(() -> interrupted.set(bridge().owner() != null && bridge().owner().interrupted)); return interrupted.get(); }, "Transient focus loss was not routed to native Gecko interruption");
             } finally { audio.abandonAudioFocusRequest(competing); }
-            until(() -> playing(reply), "Audio did not resume after transient focus gain");
-            controls.getTransportControls().stop();
+            double interruptedTime = time(reply);
+            until(() -> playing(reply) && time(reply) > interruptedTime + .5, "Audio did not resume after transient focus gain");
+            AudioFocusRequest permanent = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+                .setOnAudioFocusChangeListener(change -> {}).build();
+            assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, audio.requestAudioFocus(permanent));
+            try { until(() -> !playing(reply), "Permanent focus loss did not pause Gecko"); }
+            finally { audio.abandonAudioFocusRequest(permanent); }
+            SystemClock.sleep(800); assertFalse("Permanent focus loss must not auto-resume", playing(reply));
+            controls.getTransportControls().play();
+            until(() -> playing(reply), "User play after permanent focus loss failed");
+            controls.getTransportControls().seekTo(119800);
+            until(() -> !playing(reply) && notification() == null, "Natural media end left a session/notification behind");
+            tap(xy);
+            until(() -> playing(reply) && notification() != null, "A completed source could not start a new OS session");
+            MediaController restarted = new MediaController(PrivateBrowsingTest.context(), notification().extras.getParcelable(Notification.EXTRA_MEDIA_SESSION));
+            restarted.getTransportControls().stop();
             until(() -> !playing(reply) && notification() == null, "Stop left audio or a media notification alive");
         } finally {
             try { shell("input keyevent KEYCODE_WAKEUP"); shell("wm dismiss-keyguard"); }
