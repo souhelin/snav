@@ -57,7 +57,8 @@ O snapshot nativo pode conter dados sensíveis de navegação/formulários. Por 
   restauração. Recentes da etapa 1 continuam somente em memória. Identificadores
   novos e correspondência por URL impedem associação a estados de abas removidas.
 - Limite de 12 abas, 256 Ki caracteres por estado nativo e 4 MiB por arquivo.
-  Estados acima dos limites perdem a recuperação de histórico e usam a URL.
+  Estados que não caibam não são gravados: a recuperação pode usar a URL ou
+  um checkpoint durável anterior ainda válido, não o estado excedente.
 - Flush do Gecko e gravação em disco são assíncronos: um SIGKILL/falta de energia
   antes do checkpoint durável pode perder alterações recentes. A recuperação é
   do **último estado gravado**, não uma garantia de preservar cada tecla/ação.
@@ -93,3 +94,29 @@ O snapshot nativo pode conter dados sensíveis de navegação/formulários. Por 
 Build/testes Android locais tentados: indisponíveis por falta de Java/JAVA_HOME.
 Resultados Android desta revisão devem ser obtidos no CI. Não foi feita análise
 de heap de longa duração nem validação de perda física de energia/disco cheio.
+
+## Resultado confirmado
+
+Código validado: **`042afbb`**, sem mudanças posteriores de produção nesta entrega.
+
+- [Android PR verification — PR 47645824891](https://github.com/souhelin/snav/actions/runs/47645824891):
+  todos os jobs passaram (`verify`, `emulator`, `material-legacy`).
+- [Android PR verification — push 47645821200](https://github.com/souhelin/snav/actions/runs/47645821200):
+  todos os jobs passaram.
+- [GeckoView Android build 47645824966](https://github.com/souhelin/snav/actions/runs/47645824966): passou.
+- Os **6 testes novos** de `TabPersistenceTest` e as **2 fases** de
+  `TabProcessDeathTest` passaram na API 35, inclusive SIGKILL real, prioridade de
+  navegação do usuário, troca de abas antes de terminar a leitura, autenticação
+  GCM rejeitando adulteração e exclusão de um estado privado realmente carregado.
+- Os **2 unitários novos** de `TabStateStoreUrlTest` passaram no job `verify`,
+  junto dos unitários existentes e `assembleDebug`. O job API 29 mantém a seleção
+  preexistente de testes; não se afirma que toda a nova cobertura rodou nessa API.
+- Local: **39 testes Python passaram**, parsing de **67 Java/84 XML**, shell
+  `bash -n` e whitespace dos arquivos desta alteração passaram. O parser não é
+  prova de compilação Android; essa evidência vem dos jobs acima.
+
+A primeira rodada passou nos testes da suíte principal, mas não iniciou a fase
+multifase porque o Gradle havia desinstalado os pacotes de teste. O script foi
+corrigido para reinstalar os mesmos APKs construídos antes das fases. Nenhum teste
+existente foi removido ou enfraquecido para aprovar a entrega. Permanecem os
+avisos não fatais já existentes sobre versões das Actions.

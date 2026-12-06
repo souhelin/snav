@@ -1,5 +1,9 @@
 # Gerenciamento nativo de abas — etapa 1
 
+> Este documento registra a entrega da etapa 1. A persistência ampliada da
+> etapa 2 e seus resultados estão em [TAB_PERSISTENCE.md](TAB_PERSISTENCE.md).
+> A etapa 3 permanece fora do escopo das duas entregas.
+
 ## Inspeção e escopo
 
 A branch já usava uma `GeckoSession` por aba materializada, um único
