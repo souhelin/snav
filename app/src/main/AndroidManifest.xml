@@ -5,6 +5,9 @@
     <!-- User-visible private-session lifecycle, never a second Gecko process/runtime. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Keep the Gecko/network playback pipeline awake only while media is playing with audio focus. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
@@ -61,6 +64,12 @@
         <activity android:name=".WebNotificationBridge$WebNotificationActivity" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <receiver android:name=".WebNotificationBridge$WebNotificationDismissReceiver" android:exported="false" />
+        <service android:name=".BrowserMediaService" android:exported="true"
+            android:foregroundServiceType="mediaPlayback" android:stopWithTask="false">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
         <service android:name=".PrivateBrowsingService" android:exported="false"
             android:foregroundServiceType="specialUse" android:stopWithTask="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

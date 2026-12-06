@@ -225,6 +225,8 @@ dependencies {
     implementation 'androidx.compose.material3:material3'
     // Pinned stable GeckoView release; update regularly for engine security fixes.
     implementation 'org.mozilla.geckoview:geckoview:161.0.20261130185826'
+    // OS media session/notification only. Gecko remains the sole playback engine.
+    implementation 'androidx.media3:media3-session:1.8.0'
     implementation 'androidx.dynamicanimation:dynamicanimation:1.0.0'
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'

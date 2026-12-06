@@ -1,3 +1,4 @@
 <resources>
 	<string name="app_name" translatable="false">Snav</string>
+    <string name="media_playback_channel">Reprodução de mídia</string>
 </resources>
