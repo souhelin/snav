@@ -32,6 +32,7 @@ import java.util.function.Consumer;
 public final class GeckoEngineController {
     public interface Listener {
         default void onDocumentStarted(GeckoSession session, String uri) {}
+        default void onSessionStateChanged(GeckoSession session, GeckoSession.SessionState state) {}
         default void onPageStarted(String uri) {}
         default void onPageStopped(boolean success) {}
         default void onPageLoadError(String uri) {}
@@ -401,6 +402,8 @@ public final class GeckoEngineController {
                 } else {
                     notifyBackgroundTab(currentSession, state);
                 }
+                Listener callback = GeckoEngineController.this.listener;
+                if (callback != null) callback.onSessionStateChanged(currentSession, copy);
             }
         });
 

@@ -18,7 +18,11 @@ class AndroidEmulatorScriptTest(unittest.TestCase):
             adb = binaries / 'adb'
             adb.write_text('''#!/bin/sh
 echo "adb $*" >> "$TEST_COMMANDS"
-echo "mCurrentFocus=fixture mWakefulness=Awake"
+case "$*" in
+  *"am instrument"*) echo "OK (1 test)" ;;
+  *"pidof"*) echo "1234" ;;
+  *) echo "mCurrentFocus=fixture mWakefulness=Awake" ;;
+esac
 exit "$TEST_ADB_EXIT"
 ''', encoding='utf-8')
             gradle = binaries / 'gradle'
@@ -48,6 +52,8 @@ exit "$TEST_GRADLE_EXIT"
         ], commands[:3])
         self.assertTrue(commands[3].startswith('gradle '))
         self.assertNotIn('::error::', result.stdout)
+        self.assertTrue(any('kill -9 1234' in command for command in commands))
+        self.assertTrue(any('TabProcessDeathTest#restore' in command for command in commands))
 
     def test_diagnostics_preserve_real_test_failure(self):
         result, commands = self.run_script(gradle_exit=7)
