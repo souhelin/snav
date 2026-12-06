@@ -124,6 +124,15 @@ final class BrowserMediaCoordinator {
         Entry e = entry(tab, media);
         if (e != null) { e.setPlaying(false); if (e == owner) changed(); }
     }
+    void stopped(GeckoSession tab, MediaSession media) {
+        Entry e = entry(tab, media);
+        if (e == null) return;
+        e.setPlaying(false); e.interrupted = false; e.position = 0;
+        e.artworkData = null; e.artworkRevision++;
+        // Playback:none is not deactivation. Gecko may play again without re-announcing
+        // unchanged features/metadata. Preserve that native capability cache until deactivated.
+        if (owner == e) { owner = null; changed(); }
+    }
     void ended(GeckoSession tab, MediaSession media) {
         Entry e = entries.get(tab);
         if (e != null && e.media == media) {
@@ -181,7 +190,7 @@ final class BrowserMediaCoordinator {
             e.media.notifySystemAudioFocusChange(MediaSession.SYSTEM_AUDIO_FOCUS_PERMANENT_LOSS);
             e.media.stop();
         }
-        ended(e.tab, e.media);
+        stopped(e.tab, e.media);
     }
     void focusLost(boolean transientLoss) {
         if (!valid(owner)) return;

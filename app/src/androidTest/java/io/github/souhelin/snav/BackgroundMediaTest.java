@@ -147,6 +147,10 @@ public class BackgroundMediaTest {
                     player.seekForward(); assertEquals(0, two.forward);
                     second.getMediaSessionDelegate().onStop(second, two); player.refresh();
                     assertNull(bridge().owner()); assertEquals(Player.STATE_IDLE, player.getPlaybackState());
+                    second.getMediaSessionDelegate().onPlay(second, two); // Same active native session, no redundant onFeatures callback.
+                    player.refresh();
+                    assertTrue("Unchanged native capabilities were lost after playback:none", player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE));
+                    second.getMediaSessionDelegate().onStop(second, two);
                 } finally { player.release(); }
             });
         }
@@ -304,6 +308,8 @@ public class BackgroundMediaTest {
             tap(xy);
             untilPlayback(reply);
             MediaController restarted = new MediaController(PrivateBrowsingTest.context(), notification().extras.getParcelable(Notification.EXTRA_MEDIA_SESSION));
+            until(() -> restarted.getPlaybackState() != null && (restarted.getPlaybackState().getActions() & android.media.session.PlaybackState.ACTION_PAUSE) != 0,
+                "Replayed native session lost its supported pause command");
             restarted.getTransportControls().stop();
             until(() -> !playing(reply) && notification() == null, "Stop left audio or a media notification alive");
         } finally {

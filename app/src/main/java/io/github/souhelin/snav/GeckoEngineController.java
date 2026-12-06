@@ -265,7 +265,7 @@ public final class GeckoEngineController {
                 TabSessionState state = sessions.get(current);
                 if (closed || state == null || state.contentLost || state.mediaSession != media) return;
                 state.mediaPlaying = false;
-                mediaCoordinator.ended(current, media);
+                mediaCoordinator.stopped(current, media);
                 if (current == session) updateMediaPlaying(false);
             }
             @Override public void onMetadata(GeckoSession current, MediaSession media, MediaSession.Metadata meta) {
