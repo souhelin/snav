@@ -260,7 +260,14 @@ public class BackgroundMediaTest {
             double beforeSwitch = time(reply);
             scenario.onActivity(a -> call(a, "createBrowserTab"));
             until(() -> time(reply) > beforeSwitch + .5, "Switching tabs stopped the playing source");
-            scenario.onActivity(a -> call(a, "closeBrowserTab", 1));
+            scenario.onActivity(a -> {
+                call(a, "closeBrowserTab", 1);
+                // The existing close action intentionally opens the tab panel. Return to
+                // the page through the normal Back action before injecting page gestures.
+                assertNotNull(field(a, "activePanel"));
+                a.onBackPressed();
+                assertNull(field(a, "activePanel"));
+            });
             double foregroundTime = time(reply);
             scenario.moveToState(Lifecycle.State.CREATED); // Actual Activity onPause/onStop, native engine inactive.
             until(() -> time(reply) > foregroundTime + 1.5, "Native audio stopped when the Activity went into background");
