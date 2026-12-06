@@ -93,7 +93,7 @@ public class TrackingProtectionGeckoTest {
             }, "snavTrackingFixture");
             session.setContentBlockingDelegate(new ContentBlocking.Delegate() {
                 @Override public void onContentBlocked(GeckoSession source, ContentBlocking.BlockEvent event) {
-                    if (event.uri.startsWith("https://tracking.example.com/tracker.js") && event.isBlocking()) blocked.incrementAndGet();
+                    if (event.uri.startsWith("https://itisatracker.org/tracker.js") && event.isBlocking()) blocked.incrementAndGet();
                 }
             });
         }

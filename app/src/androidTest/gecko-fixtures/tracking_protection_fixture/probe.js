@@ -12,8 +12,9 @@ async function probe() {
   const result = {id: request.id, gpc: navigator.globalPrivacyControl === true};
   if (request.op === "tracker") {
     const script = document.createElement("script");
-    // The official GeckoView tests use this origin in moztest-track-simple.
-    script.src = "https://tracking.example.com/tracker.js";
+    // Built into Gecko 161's moztest-track-simple (LookupCache.cpp).
+    // Must be cross-site to all fixture documents; example.com subdomains are first-party there.
+    script.src = "https://itisatracker.org/tracker.js";
     script.onload = script.onerror = () => {
       browser.runtime.sendNativeMessage("snavTrackingFixture", result);
       script.remove();

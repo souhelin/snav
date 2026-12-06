@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import re
 import unittest
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[3]
 JAVA = ROOT / 'app/src/main/java/io/github/souhelin/snav'
@@ -62,6 +63,21 @@ class TrackingProtectionPolicyTest(unittest.TestCase):
         self.assertIn('Corrigir problemas adicionais', ACTIVITY)
         self.assertIn('não é uma segunda exceção granular por site', ACTIVITY)
 
+    def test_classifier_fixture_uses_a_builtin_tracker_outside_all_fixture_sites(self):
+        fixture = ROOT / 'app/src/androidTest/gecko-fixtures/tracking_protection_fixture'
+        script = (fixture / 'probe.js').read_text()
+        target = urlparse(re.search(r'script.src = "([^"]+)"', script).group(1))
+        # Gecko 161 LookupCache.cpp initializes moztest-track-simple with these hosts.
+        self.assertIn(target.hostname, {'itisatracker.org', 'trackertest.org'})
+        manifest = json.loads((fixture / 'manifest.json').read_text())
+        for pattern in manifest['content_scripts'][0]['matches']:
+            site = urlparse(pattern).hostname
+            self.assertNotEqual(site, target.hostname)
+            self.assertFalse(target.hostname.endswith('.' + site))
+            self.assertFalse(site.endswith('.' + target.hostname))
+        test = (ROOT / 'app/src/androidTest/java/io/github/souhelin/snav/TrackingProtectionGeckoTest.java').read_text()
+        self.assertIn(target.geturl(), test)
+
     def test_gecko_probe_is_test_only_https_and_has_real_classifier_and_cookie_assertions(self):
         fixture = ROOT / 'app/src/androidTest/gecko-fixtures/tracking_protection_fixture'
         manifest = json.loads((fixture / 'manifest.json').read_text())
@@ -69,7 +85,7 @@ class TrackingProtectionPolicyTest(unittest.TestCase):
         self.assertTrue(all(url.startswith('https://') for url in manifest['content_scripts'][0]['matches']))
         script = (fixture / 'probe.js').read_text()
         self.assertIn('document.cookie', script)
-        self.assertIn('https://tracking.example.com/tracker.js', script)
+        self.assertIn('https://itisatracker.org/tracker.js', script)
         self.assertNotIn('http://', script)
         self.assertNotIn('tracking_protection_fixture', ENGINE)
         test = (ROOT / 'app/src/androidTest/java/io/github/souhelin/snav/TrackingProtectionGeckoTest.java').read_text()

@@ -2,10 +2,19 @@
 
 ## Estado de entrega e evidência
 
-**Código integrado, mas ainda não validado em execução Android nesta revisão.**
-Não considerar concluída a proteção ponta a ponta com base nas verificações
-estáticas abaixo. O CI verde documentado para a tarefa anterior de modo anônimo
-não valida estas alterações de rastreamento.
+**Build e testes unitários passaram no CI; a validação instrumentada ainda está
+em correção.** Na [execução 47588605520](https://github.com/souhelin/snav/actions/runs/47588605520),
+`verify` e `material-legacy` (Android 10) passaram. O job API 35 falhou em dois
+probes de bloqueio e no teste de ícones que procurava a antiga linha Cookies.
+O teste de cookies particionados não reportou falha nessa rodada.
+
+O probe usava `tracking.example.com` a partir de `example.com` (mesmo site),
+além de não ser uma entrada embutida de `moztest-track-simple` no Gecko 161.
+Foi corrigido para `https://itisatracker.org/tracker.js`, que consta em
+`LookupCache.cpp` e é terceiro em relação a todos os documentos do fixture.
+Mantidas as asserções de bloqueio real, exceção e estatísticas privadas. O teste
+de ícones agora navega à seção de proteção e verifica os símbolos shield/cookie
+nos destinos reais, sem alterar a interface. Nova rodada do CI pendente.
 
 Dependência mantida sem atualização: `org.mozilla.geckoview:geckoview:161.0.20261130185826`.
 APIs conferidas nas fontes oficiais e no `api.txt` da tag `FIREFOX_161_0_RELEASE`.
@@ -15,7 +24,7 @@ Gecko foi utilizada; as chaves `etp_*` são preferências locais do **Snav**.
 
 ### Verificações executadas neste ambiente
 
-- 25 testes Python de políticas/infraestrutura: **passaram**, incluindo cinco
+- 26 testes Python de políticas/infraestrutura: **passaram**, incluindo seis
   verificações de contratos de fonte para esta integração. Não executam o Gecko.
 - 62 fontes Java analisados sintaticamente; 84 XML e manifests JSON dos fixtures
   analisados: **passaram**. Não equivalem a compilação Android.

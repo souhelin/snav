@@ -153,8 +153,11 @@ public class SemanticIconsTest {
                 ViewGroup privacyRow = (ViewGroup) clickRow(tools, "Privacidade");
                 assertTrue(render(((ImageView) privacyRow.getChildAt(2)).getDrawable())
                     .sameAs(render(activity.getDrawable(R.drawable.ms_chevron_right))));
-                assertRowIcon(activity, host, "Cookies", R.drawable.ms_cookie);
-                activity.onBackPressed();
+                assertRowIcon(activity, host, "Proteção aprimorada contra rastreamento", R.drawable.ms_shield);
+                clickRow(host, "Proteção aprimorada contra rastreamento");
+                assertRowIcon(activity, host, "Isolamento de cookies", R.drawable.ms_cookie);
+                activity.onBackPressed(); // tracking protection -> privacy
+                activity.onBackPressed(); // privacy -> settings
                 clickRow(tools, "Segurança");
                 assertRowIcon(activity, host, "Conexões HTTPS", R.drawable.ms_lock);
                 activity.onBackPressed();
