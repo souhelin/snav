@@ -2,7 +2,8 @@
 
 > Este documento registra a entrega da etapa 1. A persistência ampliada da
 > etapa 2 e seus resultados estão em [TAB_PERSISTENCE.md](TAB_PERSISTENCE.md).
-> A etapa 3 permanece fora do escopo das duas entregas.
+> A entrega posterior da etapa 3 (progresso/miniaturas) está em
+> [TAB_EXPERIENCE.md](TAB_EXPERIENCE.md).
 
 ## Inspeção e escopo
 
