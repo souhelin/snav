@@ -83,7 +83,8 @@ final class TabStateStore {
                 if (next.size() >= 12 || !restorableUrl(entry.url)) continue;
                 GeckoSession.SessionState state = entry.state;
                 Entry previous = cached.get(entry.id);
-                if (state == null && previous != null && java.util.Objects.equals(entry.url, previous.url)) state = previous.state;
+                if (!matches(state, entry.url) && previous != null && java.util.Objects.equals(entry.url, previous.url))
+                    state = previous.state;
                 if (!matches(state, entry.url)) continue;
                 String serialized = state.toString(); // Official Gecko API, never Parcel marshalling.
                 if (serialized == null || serialized.length() > MAX_STATE_CHARS) continue;

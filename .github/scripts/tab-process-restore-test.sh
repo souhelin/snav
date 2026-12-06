@@ -12,6 +12,13 @@ phase() {
     exit 1
   fi
 }
+# connectedDebugAndroidTest may uninstall its test packages on completion.
+# Reinstall the same built APKs; never change signing/build configuration.
+mapfile -t app_apks < <(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f)
+mapfile -t test_apks < <(find app/build/outputs/apk/androidTest/debug -maxdepth 1 -name '*.apk' -type f)
+[[ ${#app_apks[@]} -eq 1 && ${#test_apks[@]} -eq 1 ]] || { echo '::error::Expected the emulator APK and its test APK'; exit 1; }
+adb install -r -t "${app_apks[0]}"
+adb install -r -t "${test_apks[0]}"
 phase seed
 # Relaunch outside the test runner, then SIGKILL the actual main process. This
 # does not call Activity.onSaveInstanceState/onDestroy as a substitute for death.

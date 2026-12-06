@@ -749,6 +749,7 @@ public final class GeckoEngineController {
         TabSessionState tabState = sessions.get(session);
         if (tabState != null) {
             tabState.loadingUri = expectedUri;
+            tabState.awaitingInitialLocation = expectedUri != null && expectedUri.startsWith("https://");
             tabState.sessionState = new GeckoSession.SessionState(state);
             tabState.readerable = false;
         }

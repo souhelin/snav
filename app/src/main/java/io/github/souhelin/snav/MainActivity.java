@@ -3301,7 +3301,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                 TabStateStore.Entry entry = states.get(tab.id);
                 if (entry != null && java.util.Objects.equals(tab.url, entry.url)) tab.state = entry.state;
                 tab.restorePending = false;
-                if (browserTabs.get(activeBrowserTab) == tab) loadRestoredBrowserTab(tab);
+                if (browserTabs.get(activeBrowserTab) == tab) {
+                    loadRestoredBrowserTab(tab);
+                    currentPageTitle = tab.title;
+                    updateAddressBarDisplay(tab.url);
+                    boolean page = tab.url != null && !tab.url.isEmpty() && !"about:blank".equals(tab.url);
+                    vazio.setVisibility(page ? View.GONE : View.VISIBLE);
+                    if (activePanel == null && !isSearchScreenVisible() && tela3.getVisibility() != View.VISIBLE)
+                        showScreen(page ? 2 : 1);
+                }
             }
         });
     }
@@ -7562,6 +7570,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 
 	private void loadUrlWithPrivacyHeaders(String url) {
 		if (geckoEngine == null || url == null) return;
+        // A user request wins immediately, even before Gecko emits onPageStart.
+        if (!browserTabs.isEmpty() && browserTabs.get(activeBrowserTab).restorePending) {
+            browserTabs.get(activeBrowserTab).restorePending = false;
+            browserTabs.get(activeBrowserTab).state = null;
+        }
         try {
             if (isSecureOrigin(url)) {
                 vazio.setVisibility(View.GONE);

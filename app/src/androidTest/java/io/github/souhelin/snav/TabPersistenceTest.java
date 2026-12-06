@@ -88,6 +88,7 @@ public class TabPersistenceTest {
             scenario.recreate();
             await(scenario, a -> at(a, second) && engine(a).canGoBack(), "History was not restored after recreation");
             scenario.onActivity(a -> {
+                assertEquals(android.view.View.VISIBLE, a.findViewById(R.id.tela2).getVisibility());
                 assertEquals(id[0], field(tabs(a).get(0), "id"));
                 assertNotSame(previous[0], engine(a).getSession()); assertFalse(previous[0].isOpen());
                 engine(a).goBack();
@@ -118,6 +119,31 @@ public class TabPersistenceTest {
                 }
             });
         }
+    }
+
+    @Test public void userNavigationWinsOverAnOutstandingDiskRestore() throws Exception {
+        String requested = "https://example.com/#snav-persist-user-request";
+        PrivateBrowsingTest.context().getSharedPreferences("Dados", 0).edit().putString("browser_tabs_v1",
+            new JSONArray().put(new JSONObject().put("id", java.util.UUID.randomUUID().toString())
+                .put("url", "https://example.com/#snav-persist-old-request")).toString()).commit();
+        java.lang.reflect.Field io = TabStateStore.class.getDeclaredField("IO"); io.setAccessible(true);
+        java.util.concurrent.ExecutorService executor = (java.util.concurrent.ExecutorService) io.get(null);
+        CountDownLatch blocked = new CountDownLatch(1), release = new CountDownLatch(1);
+        executor.execute(() -> {
+            blocked.countDown();
+            try { release.await(30, TimeUnit.SECONDS); }
+            catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+        });
+        assertTrue(blocked.await(30, TimeUnit.SECONDS));
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(a -> {
+                assertTrue((Boolean) field(tabs(a).get(0), "restorePending"));
+                PrivateBrowsingTest.invoke(a, "loadUrlWithPrivacyHeaders", new Class<?>[]{String.class}, requested);
+                assertFalse((Boolean) field(tabs(a).get(0), "restorePending"));
+            });
+            release.countDown();
+            await(scenario, a -> at(a, requested), "Disk restore overwrote the newer user request");
+        } finally { release.countDown(); }
     }
 
     @Test public void corruptedCheckpointCannotRestoreAndMetadataStillLoads() throws Exception {

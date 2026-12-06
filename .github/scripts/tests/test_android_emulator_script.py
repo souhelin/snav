@@ -15,6 +15,10 @@ class AndroidEmulatorScriptTest(unittest.TestCase):
             root = Path(directory)
             binaries = root / 'bin'
             binaries.mkdir()
+            for output in ('debug', 'androidTest/debug'):
+                apk = root / 'app/build/outputs/apk' / output / 'test.apk'
+                apk.parent.mkdir(parents=True, exist_ok=True)
+                apk.write_bytes(b'fixture')
             adb = binaries / 'adb'
             adb.write_text('''#!/bin/sh
 echo "adb $*" >> "$TEST_COMMANDS"
