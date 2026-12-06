@@ -5091,9 +5091,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         scroll.setOnDragListener((view, event) -> {
             if (!(event.getLocalState() instanceof BrowserTab) || searchMode[0]) return false;
             if (event.getAction() == android.view.DragEvent.ACTION_DRAG_LOCATION) {
-                int edge = dp(64);
-                if (event.getY() < edge) scroll.scrollBy(0, -dp(24));
-                else if (event.getY() > scroll.getHeight() - edge) scroll.scrollBy(0, dp(24));
+                scrollTabsForDrag(scroll, event.getY());
             }
             return true;
         });
@@ -5512,6 +5510,22 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         }
     }
 
+    private void scrollTabsForDrag(View target, float localY) {
+        View ancestor = target;
+        while (!(ancestor instanceof ScrollView) && ancestor.getParent() instanceof View) {
+            ancestor = (View) ancestor.getParent();
+        }
+        if (!(ancestor instanceof ScrollView)) return;
+        ScrollView scroll = (ScrollView) ancestor;
+        int[] origin = new int[2], viewport = new int[2];
+        target.getLocationOnScreen(origin);
+        scroll.getLocationOnScreen(viewport);
+        float y = localY + origin[1] - viewport[1];
+        int edge = dp(64);
+        if (y < edge) scroll.scrollBy(0, -dp(24));
+        else if (y > scroll.getHeight() - edge) scroll.scrollBy(0, dp(24));
+    }
+
     private void bindTabReordering(MaterialCardView card, BrowserTab tab) {
         card.setOnLongClickListener(view -> browserTabs.contains(tab) && view.startDragAndDrop(
             android.content.ClipData.newPlainText("", ""), new View.DragShadowBuilder(view), tab, 0));
@@ -5519,6 +5533,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             if (!(event.getLocalState() instanceof BrowserTab) || !browserTabs.contains(tab)
                 || !browserTabs.contains(event.getLocalState())) return false;
             switch (event.getAction()) {
+                case android.view.DragEvent.ACTION_DRAG_LOCATION:
+                    scrollTabsForDrag(view, event.getY()); break;
                 case android.view.DragEvent.ACTION_DRAG_ENTERED: view.setAlpha(0.65f); break;
                 case android.view.DragEvent.ACTION_DRAG_EXITED:
                 case android.view.DragEvent.ACTION_DRAG_ENDED: view.setAlpha(1f); break;

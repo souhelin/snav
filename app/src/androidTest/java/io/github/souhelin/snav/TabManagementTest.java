@@ -208,10 +208,9 @@ public class TabManagementTest {
                 call(a, "moveBrowserTab", 1, 0);
                 click(oldCard); assertSame(expected, engine(a).getSession());
                 call(a, "showTabsBottomSheet");
-                View search = find(host(a), v -> v.getContentDescription() != null
-                    && v.getContentDescription().toString().toLowerCase(java.util.Locale.ROOT).contains("pesquisar"));
-                click(search);
-                EditText input = (EditText) find(host(a), v -> v instanceof EditText);
+                click(description(host(a), "Pesquisar em abas"));
+                View panel = (View) field(field(a, "activePanel"), "frame");
+                EditText input = (EditText) find(panel, v -> v instanceof EditText);
                 assertNotNull(input); input.setText("Procurada");
                 View result = card(a, "Procurada"); assertNotNull(result);
                 assertFalse(result.isLongClickable()); // Searching must never reorder the backing list.
@@ -237,6 +236,8 @@ public class TabManagementTest {
                 assertSame(identities[0], tabs(a).get(1));
                 pair[0] = card(a, "Arrastar A"); pair[1] = card(a, "Arrastar B");
             });
+            await(scenario, a -> a.hasWindowFocus() && pair[0].isShown() && pair[0].getWidth() > 0,
+                "Tab grid did not acquire window focus/layout");
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             int[][] bounds = {new int[2], new int[2]};
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
@@ -265,7 +266,12 @@ public class TabManagementTest {
     }
     private static void pointer(long start, int action, float x, float y) {
         MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0);
-        InstrumentationRegistry.getInstrumentation().sendPointerSync(event); event.recycle();
+        // Native drag installs a system-owned input window. sendPointerSync targets
+        // the app UID and rejects MOVE events there; UiAutomation injects the real
+        // gesture across that system window without replacing the drag callbacks.
+        event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+        assertTrue(InstrumentationRegistry.getInstrumentation().getUiAutomation().injectInputEvent(event, true));
+        event.recycle();
     }
 
     private static void await(ActivityScenario<MainActivity> scenario, Predicate<MainActivity> condition, String message) {
