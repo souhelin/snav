@@ -3454,17 +3454,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 
     private void updateHomePrivacyPill() {
         if (homePrivacyButton == null || Dados == null) return;
-        boolean enabled = Dados.getBoolean("tracker_blocking", true);
-        int iconColor = enabled
-            ? themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_primary)
-            : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant);
-        homePrivacyButton.setText(enabled
-            ? "Proteção contra rastreamento ativa"
-            : "Proteção contra rastreamento desativada");
-        homePrivacyButton.setIconTint(android.content.res.ColorStateList.valueOf(iconColor));
-        homePrivacyButton.setContentDescription(enabled
-            ? "Proteção contra rastreamento ativa. Toque para abrir configurações de privacidade"
-            : "Proteção contra rastreamento desativada. Toque para abrir configurações de privacidade");
+        homePrivacyButton.setText("Proteção contra rastreamento · " + TrackingProtectionPolicy.label(Dados));
+        homePrivacyButton.setIconTint(android.content.res.ColorStateList.valueOf(
+            themeColor(androidx.appcompat.R.attr.colorPrimary, R.color.snav_primary)));
+        homePrivacyButton.setContentDescription("Proteção contra rastreamento · " + TrackingProtectionPolicy.label(Dados)
+            + ". Toque para abrir configurações de privacidade");
     }
 
     private void openPrivacyToolsPanel() {
@@ -4525,7 +4519,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         searchEngineSummary = searchPreference.findViewWithTag("preference_summary");
         tools.addView(searchPreference, new LinearLayout.LayoutParams(-1, -2));
         addSettingsCategory(tools, "Privacidade", "Rastreamento, cookies e dados de navegação", R.drawable.ms_privacy_tip, privacy);
-        addPreferenceRow(privacy, R.drawable.ms_cookie, "Cookies", "Cookies próprios são permitidos; o Gecko isola cookies de outros sites para reduzir rastreamento.", null);
+        privacy.addView(createNavigationPreferenceRow(R.drawable.ms_shield, "Proteção aprimorada contra rastreamento",
+            "Normal, Rigoroso ou Personalizado · cookies, exceções e estatísticas", this::showTrackingProtectionSettings), 0);
         LinearLayout security = addSettingsCategory(tools, "Segurança", "Proteções e permissões de sites", R.drawable.ms_shield, null);
         addPreferenceRow(security, R.drawable.ms_lock, "Conexões HTTPS", "Conexões HTTP e certificados inválidos não podem ser ignorados.", null);
         LinearLayout permissions = (LinearLayout) privacy.findViewWithTag("snav_permissions");
@@ -6898,7 +6893,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 		addSiteInfoRow(content, "Endereço completo", currentUrl == null ? "Nenhum endereço aberto" : currentUrl);
 
 		addSiteInfoRow(content, "Conexão", "https".equalsIgnoreCase(scheme) ? "HTTPS — conexão criptografada" : "about".equalsIgnoreCase(scheme) ? "Página interna do GeckoView" : "Não disponível");
-		addSiteInfoRow(content, "Proteção", "Proteção contra rastreamento e isolamento de cookies de terceiros pelo GeckoView");
+        addSiteInfoRow(content, "Proteção", "GeckoView · " + TrackingProtectionPolicy.label(Dados) + ". Consulte a proteção deste site para verificar exceções.");
+        if (isSecureOrigin(currentUrl)) addLibraryAction(content, "Proteção contra rastreamento deste site", () -> {
+            sheet.dismiss(); showCurrentSiteTrackingProtection();
+        });
 		addSiteInfoRow(content, "Permissões", "Câmera, microfone e localização exigem autorização para o site e, quando necessário, para o aplicativo no Android");
         if (isSecureOrigin(currentUrl)) {
             addLibraryAction(content, "Gerenciar permissões do site", () -> {
@@ -7127,37 +7125,164 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         });
     }
 
-		private void addTrackerBlockingPreference(boolean enabled) {
-		if (linear33 == null || linear33.findViewWithTag("snav_tracker_preference") != null) return;
-		LinearLayout row = new LinearLayout(this);
-		row.setTag("snav_tracker_preference");
-		row.setOrientation(LinearLayout.VERTICAL);
-		row.setPadding(dp(8), dp(8), dp(8), dp(8));
-		MaterialSwitch toggle = new MaterialSwitch(this);
-		toggle.setText("Proteção contra rastreamento");
-		toggle.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.snav_on_surface));
-		toggle.setTextSize(14);
-		toggle.setChecked(enabled);
-		TextView summary = new TextView(this);
-		summary.setText("Usa a proteção contra rastreamento do GeckoView");
-		summary.setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.snav_on_surface_variant));
-		summary.setTextSize(12);
-		summary.setPadding(dp(40), 0, dp(8), 0);
-		row.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
-		row.addView(summary, new LinearLayout.LayoutParams(-1, -2));
-		toggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-			@Override public void onCheckedChanged(CompoundButton button, boolean checked) {
-				Dados.edit().putBoolean("tracker_blocking", checked).apply();
-				if (geckoEngine != null) geckoEngine.setTrackingProtectionEnabled(checked);
-				updateHomePrivacyPill();
-                showFeedback(checked ? "Proteção contra rastreamento ativada" : "Proteção contra rastreamento desativada",
-                    com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
-			}
-		});
-        LinearLayout privacy = findViewById(R.id.tools_privacy);
-        int insertAt = Math.max(0, privacy.getChildCount() - 1);
-        privacy.addView(row, insertAt, new LinearLayout.LayoutParams(-1, -2));
-	}
+    private void showTrackingProtectionSettings() {
+        if (geckoEngine == null || isFinishing() || isDestroyed()) return;
+        BrowserPanel panel = new BrowserPanel("Rastreamento");
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, 0, 0, dp(24));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        panel.setContentView(scroll);
+        Runnable back = () -> { panel.dismiss(); openPrivacyToolsPanel(); };
+        panel.toolbar.setNavigationOnClickListener(v -> back.run());
+        panel.setBackHandler(() -> { back.run(); return true; });
+        renderTrackingProtection(content, panel);
+        panel.show();
+    }
+
+    private void applyTrackingPreference() {
+        if (geckoEngine != null) geckoEngine.applyTrackingProtection();
+        updateHomePrivacyPill();
+        showFeedback("Proteção atualizada em todas as abas. Recarregue páginas já abertas para aplicar ao conteúdo existente.",
+            com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+    }
+
+    private void addTrackingToggle(LinearLayout parent, String title, String summary, String key, boolean checked) {
+        LinearLayout row = (LinearLayout) createPreferenceRow(0, title, summary, null);
+        MaterialSwitch toggle = new MaterialSwitch(this);
+        toggle.setContentDescription(title);
+        toggle.setTag(key);
+        toggle.setMinimumHeight(dp(48));
+        toggle.setChecked(checked);
+        row.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
+        applyMenuRowRipple(row);
+        row.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
+        toggle.setOnCheckedChangeListener((button, value) -> {
+            Dados.edit().putBoolean(key, value).apply();
+            applyTrackingPreference();
+        });
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void renderTrackingProtection(LinearLayout content, BrowserPanel panel) {
+        content.removeAllViews();
+        addPreferenceRow(content, R.drawable.ms_shield, "Proteção aprimorada contra rastreamento",
+            "Reduz rastreamento com recursos nativos do GeckoView e listas da Mozilla. Não bloqueia todos os anúncios nem garante anonimato. Mudanças valem para abas normais e anônimas; páginas abertas precisam ser recarregadas.", null);
+        addPreferenceRow(content, 0, "Nível de proteção", TrackingProtectionPolicy.label(Dados), () -> {
+            String[] modes = {TrackingProtectionPolicy.NORMAL, TrackingProtectionPolicy.STRICT, TrackingProtectionPolicy.CUSTOM};
+            String selected = TrackingProtectionPolicy.mode(Dados);
+            int index = java.util.Arrays.asList(modes).indexOf(selected);
+            SnavSnackbar.dialogBuilder(this).setTitle("Nível de proteção")
+                .setSingleChoiceItems(new String[]{"Normal (padrão)", "Rigoroso", "Personalizado"}, index, (dialog, choice) -> {
+                    Dados.edit().putString(TrackingProtectionPolicy.MODE, modes[choice]).apply();
+                    applyTrackingPreference(); dialog.dismiss();
+                    if (panel.isShowing()) renderTrackingProtection(content, panel);
+                }).setNegativeButton("Cancelar", null).show();
+        });
+        String mode = TrackingProtectionPolicy.mode(Dados);
+        addPreferenceRow(content, 0, "Como funciona", TrackingProtectionPolicy.STRICT.equals(mode)
+            ? "Listas rigorosas, rastreadores de conteúdo/e-mail, mitigação reforçada de fingerprinting e remoção de dados de rastreadores por redirecionamento. Alguns sites podem deixar de funcionar."
+            : TrackingProtectionPolicy.CUSTOM.equals(mode) ? "Escolha os mecanismos abaixo. As listas continuam sendo fornecidas pelo Gecko; desativar um mecanismo pode reduzir sua privacidade."
+            : "Listas padrão de anúncios, análise e redes sociais, bloqueio de criptomineradores e fingerprinting conhecidos, mitigação básica nativa e isolamento de cookies entre sites.", null);
+        if (TrackingProtectionPolicy.CUSTOM.equals(mode)) {
+            addPreferenceHeading(content, "Proteção personalizada");
+            for (int i = 0; i < TrackingProtectionPolicy.KEYS.length; i++)
+                addTrackingToggle(content, TrackingProtectionPolicy.LABELS[i], TrackingProtectionPolicy.SUMMARIES[i],
+                    TrackingProtectionPolicy.key(TrackingProtectionPolicy.KEYS[i]), TrackingProtectionPolicy.custom(Dados, i));
+        }
+        addPreferenceHeading(content, "Cookies e privacidade adicional");
+        TrackingProtectionPolicy policy = new TrackingProtectionPolicy(Dados);
+        addPreferenceRow(content, R.drawable.ms_cookie, "Isolamento de cookies",
+            policy.cookieBehavior == org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS
+                ? "Ativo nas abas normais e anônimas. Cookies de terceiros são separados por site."
+                : "Sem isolamento. Cookies de rastreadores conhecidos continuam rejeitados. Configure no modo Personalizado.", null);
+        addTrackingToggle(content, "Global Privacy Control (GPC)",
+            "Sinalizar que você não deseja a venda ou o compartilhamento dos seus dados. Sites podem não respeitar o sinal. O Gecko sempre o ativa em abas anônimas.",
+            TrackingProtectionPolicy.GPC, Dados.getBoolean(TrackingProtectionPolicy.GPC, false));
+        addPreferenceHeading(content, "Corrigir problemas em sites");
+        addTrackingToggle(content, "Corrigir problemas principais",
+            "Usar a lista nativa de compatibilidade da Mozilla para falhas importantes conhecidas. A lista vale para o navegador e permite somente as exceções previstas nela; não desativa toda a proteção.",
+            TrackingProtectionPolicy.FIX_MAJOR, policy.fixMajor);
+        addTrackingToggle(content, "Corrigir problemas adicionais",
+            "Usar a lista nativa de compatibilidade para recursos opcionais, como avaliações. Pode permitir alguns rastreadores previstos na lista; não é uma segunda exceção granular por site.",
+            TrackingProtectionPolicy.FIX_ADDITIONAL, policy.fixAdditional);
+        addPreferenceRow(content, 0, "Desativar proteção para o site aberto",
+            "Criar ou remover uma exceção manual somente para este site, após confirmação. Não muda a proteção dos outros sites.", this::showCurrentSiteTrackingProtection);
+        content.addView(createNavigationPreferenceRow(0, "Exceções", "Consultar e remover exceções normais salvas pelo Gecko. Exceções anônimas expiram com a sessão.", this::showTrackingExceptions));
+        addPreferenceHeading(content, "Estatísticas de bloqueios");
+        addTrackingToggle(content, "Registrar estatísticas locais", "Usar o banco nativo de bloqueios do Gecko. Desativar interrompe novos registros; apagar remove os registros anteriores.",
+            TrackingProtectionPolicy.STATS, Dados.getBoolean(TrackingProtectionPolicy.STATS, true));
+        addPreferenceRow(content, 0, "Consultar estatísticas", "Totais agregados registrados pelo Gecko, não uma contagem de pessoas ou de todos os rastreadores existentes.", this::showTrackingStatistics);
+        addPreferenceRow(content, 0, "Apagar estatísticas", "Remove apenas o banco de estatísticas; não apaga cookies, histórico ou exceções.", () -> {
+            SnavSnackbar.dialogBuilder(this).setTitle("Apagar estatísticas?")
+                .setMessage("Os totais locais de bloqueios serão removidos.")
+                .setPositiveButton("Apagar", (dialog, which) -> {
+                    if (geckoEngine != null) geckoEngine.clearTrackingStatistics().accept(
+                        ignored -> { if (!isFinishing() && !isDestroyed()) showFeedback("Estatísticas apagadas", null, null); },
+                        error -> { if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível apagar as estatísticas", null, null); });
+                }).setNegativeButton("Cancelar", null).show();
+        });
+    }
+
+    private void showCurrentSiteTrackingProtection() {
+        if (geckoEngine == null || !isSecureOrigin(geckoEngine.getCurrentUri())) {
+            showFeedback("Abra um site HTTPS para gerenciar sua proteção", null, null); return;
+        }
+        final GeckoSession source = geckoEngine.getSession();
+        final GeckoSession.PermissionDelegate.ContentPermission permission = geckoEngine.getTrackingPermission(source);
+        if (permission == null) {
+            showFeedback("O Gecko ainda não informou a permissão de proteção deste documento. Recarregue a página.", null, null); return;
+        }
+        final boolean excepted = permission.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW;
+        final boolean privateMode = source.getSettings().getUsePrivateMode();
+        String host = Uri.parse(permission.uri).getHost();
+        androidx.appcompat.app.AlertDialog dialog = SnavSnackbar.dialogBuilder(this)
+            .setTitle(excepted ? "Reativar proteção neste site?" : "Desativar proteção neste site?")
+            .setMessage(host + (excepted ? " voltará a usar a proteção do navegador."
+                : " poderá carregar rastreadores e acessar cookies conforme a exceção nativa do Gecko. Isso pode corrigir recursos do site, mas reduz sua privacidade.")
+                + (privateMode ? " A exceção vale somente nesta sessão anônima." : " A preferência deste site será salva pelo Gecko.")
+                + " A página será recarregada; alterações não enviadas em formulários podem ser perdidas. Outras abas deste site precisam ser recarregadas.")
+            .setPositiveButton(excepted ? "Reativar e recarregar" : "Desativar e recarregar", (d, which) -> {
+                if (geckoEngine == null || geckoEngine.getSession() != source) return;
+                try { geckoEngine.setTrackingException(source, permission, !excepted); geckoEngine.reload(); }
+                catch (IllegalStateException error) { showFeedback("A página mudou. Abra a proteção do site novamente.", null, null); }
+            }).setNegativeButton("Cancelar", null).create();
+        if (privateMode) trackPrivateDialog(dialog);
+        dialog.show();
+    }
+
+    private void showTrackingExceptions() {
+        if (geckoEngine == null) return;
+        final BrowserPanel requestedPanel = activePanel;
+        geckoEngine.getTrackingExceptions().accept(permissions -> {
+            if (isFinishing() || isDestroyed() || !activityResumed || geckoEngine == null || activePanel != requestedPanel) return;
+            if (permissions.isEmpty()) { showFeedback("Nenhuma exceção normal salva", null, null); return; }
+            String[] labels = new String[permissions.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = permissions.get(i).uri;
+            SnavSnackbar.dialogBuilder(this).setTitle("Exceções de proteção")
+                .setItems(labels, (dialog, index) -> SnavSnackbar.dialogBuilder(this).setTitle("Remover exceção?")
+                    .setMessage(labels[index] + " voltará a usar a proteção. Recarregue as abas desse site.")
+                    .setPositiveButton("Remover", (d, which) -> {
+                        if (geckoEngine == null) return;
+                        geckoEngine.setSitePermission(permissions.get(index), GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
+                        showFeedback("Proteção reativada para o site. Recarregue suas abas.", null, null);
+                    }).setNegativeButton("Cancelar", null).show())
+                .setNegativeButton("Fechar", null).show();
+        }, error -> { if (!isFinishing() && !isDestroyed()) showFeedback("Não foi possível consultar as exceções", null, null); });
+    }
+
+    private void showTrackingStatistics() {
+        if (geckoEngine == null) return;
+        final BrowserPanel requestedPanel = activePanel;
+        geckoEngine.getTrackingStatistics().accept(total -> {
+            if (isFinishing() || isDestroyed() || !activityResumed || activePanel != requestedPanel) return;
+            SnavSnackbar.dialogBuilder(this).setTitle("Estatísticas de bloqueios")
+                .setMessage("Eventos registrados pelo Gecko: " + total + ".\n\nContagem agregada do banco nativo, sem URLs nesta tela. Pode haver atraso nos registros. Cookies particionados não equivalem necessariamente a requisições bloqueadas.")
+                .setPositiveButton("Fechar", null).show();
+        }, error -> { if (!isFinishing() && !isDestroyed()) showFeedback("Estatísticas nativas indisponíveis no momento", null, null); });
+    }
+
 
 	private void addDoNotTrackPreference(boolean enabled) {
 		if (linear33 == null || linear33.findViewWithTag("snav_dnt_preference") != null) return;
@@ -8303,7 +8428,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         prog.setAlpha(1f);
         prog.setProgress(0);
         prog.setIndeterminate(true);
-        addTrackerBlockingPreference(Dados.getBoolean("tracker_blocking", true));
+        TrackingProtectionPolicy.migrate(Dados);
+        updateHomePrivacyPill();
         addDoNotTrackPreference(Dados.getBoolean("do_not_track", false));
         addDynamicColorPreference();
         addSitePermissionPreferences();
@@ -8511,7 +8637,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                 }
             },
             javaScriptEnabled,
-            Dados.getBoolean("tracker_blocking", true));
+            true);
         extensionManager = new ExtensionManager(this, GeckoEngineController.getRuntime(),
             geckoEngine.getSession(), url -> createBrowserTab(url));
         geckoPrompts = new GeckoPromptController(this, geckoEngine.getSession(),

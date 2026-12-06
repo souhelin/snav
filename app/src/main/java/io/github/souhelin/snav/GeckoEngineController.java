@@ -80,6 +80,7 @@ public final class GeckoEngineController {
         String detectedLanguage;
         MediaSession mediaSession;
         boolean mediaPlaying;
+        GeckoSession.PermissionDelegate.ContentPermission trackingPermission;
         GeckoSession.SessionState sessionState;
     }
 
@@ -95,12 +96,13 @@ public final class GeckoEngineController {
     private Listener listener;
     private Consumer<GeckoSession> sessionConfigurer;
     private Consumer<GeckoSession> sessionDisposeListener;
-    private boolean closed;
+    private volatile boolean closed;
     private boolean active;
     private boolean activeStateApplied;
     private boolean sessionActive;
     private boolean javaScriptEnabled;
-    private boolean trackingProtectionEnabled;
+    private final android.content.SharedPreferences trackingPreferences;
+    private final org.mozilla.geckoview.ContentBlockingController contentBlockingController;
     private MediaSession mediaSession;
     private boolean mediaPlaying;
     private boolean canGoBack;
@@ -118,21 +120,15 @@ public final class GeckoEngineController {
         this.view = view;
         this.listener = listener;
         this.javaScriptEnabled = javaScriptEnabled;
-        this.trackingProtectionEnabled = trackingProtectionEnabled;
+        // The legacy constructor argument is retained for source compatibility. User policy now
+        // controls categories; keep the session gate on so site exceptions stay native and scoped.
+        trackingPreferences = context.getSharedPreferences("Dados", Context.MODE_PRIVATE);
+        TrackingProtectionPolicy.migrate(trackingPreferences);
+        TrackingProtectionPolicy trackingPolicy = new TrackingProtectionPolicy(trackingPreferences);
 
         synchronized (GeckoEngineController.class) {
             if (runtime == null) {
-                ContentBlocking.Settings contentBlocking =
-                    new ContentBlocking.Settings.Builder()
-                        .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
-                        .antiTracking(ContentBlocking.AntiTracking.DEFAULT)
-                        .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.DEFAULT)
-                        .enhancedTrackingProtectionCategory(ContentBlocking.EtpCategory.STANDARD)
-                        .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
-                        .cookiePurging(true)
-                        .queryParameterStrippingEnabled(true)
-                        .queryParameterStrippingPrivateBrowsingEnabled(true)
-                        .build();
+                ContentBlocking.Settings contentBlocking = trackingPolicy.initialSettings();
 
                 GeckoRuntimeSettings settings = new GeckoRuntimeSettings.Builder()
                     .contentBlocking(contentBlocking)
@@ -146,6 +142,8 @@ public final class GeckoEngineController {
             }
         }
 
+        trackingPolicy.apply(runtime.getSettings());
+        contentBlockingController = runtime.getContentBlockingController();
         mainHandler = new Handler(Looper.getMainLooper());
         storageThread = new HandlerThread("SnavGeckoStorage");
         storageThread.start();
@@ -171,7 +169,7 @@ public final class GeckoEngineController {
         GeckoSession tabSession = new GeckoSession(settings.build());
         TabSessionState tabState = new TabSessionState();
         sessions.put(tabSession, tabState);
-        tabSession.getSettings().setUseTrackingProtection(trackingProtectionEnabled);
+        tabSession.getSettings().setUseTrackingProtection(true);
         tabSession.getSettings().setAllowJavascript(javaScriptEnabled);
         attachDelegates(tabSession);
         tabSession.open(runtime);
@@ -348,6 +346,7 @@ public final class GeckoEngineController {
                 TabSessionState state = sessions.get(currentSession);
                 if (closed || state == null || state.contentLost) return;
                 state.loadingUri = uri;
+                state.trackingPermission = null;
                 state.pageLoading = true;
                 state.progress = 8;
                 state.readerable = false;
@@ -483,6 +482,10 @@ public final class GeckoEngineController {
                     state.readerable = false;
                 }
                 state.currentUri = uri;
+                state.trackingPermission = null;
+                if (permissions != null) for (GeckoSession.PermissionDelegate.ContentPermission permission : permissions) {
+                    if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING) state.trackingPermission = permission;
+                }
                 if (currentSession == session) {
                     currentUri = uri;
                     Listener callback = GeckoEngineController.this.listener;
@@ -535,6 +538,7 @@ public final class GeckoEngineController {
         TabSessionState state = sessions.get(target);
         if (closed || state == null || state.contentLost) return;
         state.contentLost = true;
+        state.trackingPermission = null;
         state.pageLoading = false;
         state.readerable = false;
         state.detectedLanguage = null;
@@ -845,12 +849,76 @@ public final class GeckoEngineController {
         }
     }
 
+    /** Legacy entry point retained for callers; there is no second hidden global switch. */
     public void setTrackingProtectionEnabled(boolean enabled) {
         ensureOpen();
-        trackingProtectionEnabled = enabled;
-        for (GeckoSession s : sessions.keySet()) {
-            s.getSettings().setUseTrackingProtection(enabled);
-        }
+        android.content.SharedPreferences.Editor edit = trackingPreferences.edit()
+            .putString(TrackingProtectionPolicy.MODE, enabled ? TrackingProtectionPolicy.NORMAL : TrackingProtectionPolicy.CUSTOM);
+        if (!enabled) for (int i = 0; i < 8; i++) edit.putBoolean(TrackingProtectionPolicy.key(TrackingProtectionPolicy.KEYS[i]), false);
+        edit.apply();
+        applyTrackingProtection();
+    }
+
+    public void applyTrackingProtection() {
+        ensureOpen();
+        new TrackingProtectionPolicy(trackingPreferences).apply(runtime.getSettings());
+        // Per-site exceptions live in Gecko's permission manager, never in this session-wide gate.
+        for (GeckoSession candidate : sessions.keySet()) candidate.getSettings().setUseTrackingProtection(true);
+    }
+
+    public GeckoSession.PermissionDelegate.ContentPermission getTrackingPermission(GeckoSession source) {
+        TabSessionState state = sessions.get(source);
+        return state == null || state.contentLost || !source.isOpen() ? null : state.trackingPermission;
+    }
+
+    /** Only accept the permission Gecko supplied for this exact current document/context. */
+    public void setTrackingException(GeckoSession source,
+            GeckoSession.PermissionDelegate.ContentPermission permission, boolean excepted) {
+        ensureOpen();
+        if (permission == null || permission != getTrackingPermission(source)
+                || permission.permission != GeckoSession.PermissionDelegate.PERMISSION_TRACKING
+                || !sameHttpsHost(permission.uri, getCurrentUri(source)))
+            throw new IllegalStateException("The tracking document changed");
+        runtime.getStorageController().setPermission(permission, excepted
+            ? GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW : GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY);
+    }
+
+    private static boolean sameHttpsHost(String first, String second) {
+        if (first == null || second == null) return false;
+        Uri a = Uri.parse(first), b = Uri.parse(second);
+        return "https".equalsIgnoreCase(a.getScheme()) && "https".equalsIgnoreCase(b.getScheme())
+            && a.getHost() != null && a.getHost().equalsIgnoreCase(b.getHost());
+    }
+
+    private <T> GeckoResult<T> trackingQuery(java.util.function.Supplier<GeckoResult<T>> operation) {
+        ensureOpen();
+        GeckoResult<T> result = new GeckoResult<>(mainHandler);
+        if (!storageHandler.post(() -> {
+            if (closed) { mainHandler.post(() -> result.completeExceptionally(new IllegalStateException("Engine closed"))); return; }
+            try { operation.get().accept(value -> mainHandler.post(() -> {
+                if (closed) result.completeExceptionally(new IllegalStateException("Engine closed")); else result.complete(value);
+            }), error -> mainHandler.post(() -> result.completeExceptionally(error))); }
+            catch (Exception error) { mainHandler.post(() -> result.completeExceptionally(error)); }
+        })) result.completeExceptionally(new IllegalStateException("Storage worker unavailable"));
+        return result;
+    }
+
+    public GeckoResult<java.util.List<GeckoSession.PermissionDelegate.ContentPermission>> getTrackingExceptions() {
+        return trackingQuery(() -> runtime.getStorageController().getAllPermissions().map(permissions -> {
+            java.util.List<GeckoSession.PermissionDelegate.ContentPermission> result = new ArrayList<>();
+            for (GeckoSession.PermissionDelegate.ContentPermission permission : permissions)
+                if (!permission.privateMode && permission.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING
+                    && permission.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW) result.add(permission);
+            return result;
+        }));
+    }
+
+    public GeckoResult<Integer> getTrackingStatistics() {
+        return trackingQuery(() -> contentBlockingController.sumAllTrackingDbEvents());
+    }
+
+    public GeckoResult<Void> clearTrackingStatistics() {
+        return trackingQuery(() -> contentBlockingController.clearTrackingDb());
     }
 
     public GeckoResult<Boolean> processBackPressed() { ensureOpen(); return session.isOpen() ? session.processBackPressed() : GeckoResult.fromValue(false); }

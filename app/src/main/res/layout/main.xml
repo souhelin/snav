@@ -329,7 +329,7 @@ Para encerrar todas as abas anônimas, toque na notificação do Android. Sair c
                         android:minHeight="48dp"
                         android:paddingStart="16dp"
                         android:paddingEnd="16dp"
-                        android:text="Proteção contra rastreamento ativa"
+                        android:text="Proteção contra rastreamento"
                         android:textAllCaps="false"
                         android:textColor="?attr/colorOnSurface"
                         android:textSize="13sp"
