@@ -144,6 +144,9 @@ final class BrowserMediaCoordinator {
         e.features = 0; e.duration = Double.NaN; e.position = 0; e.rate = 1;
     }
     void observe(Runnable observer) { this.observer = observer; serviceRequested = observer != null; }
+    void stopObserving(Runnable expected) {
+        if (observer == expected) { observer = null; serviceRequested = false; }
+    }
     private void changed() {
         if (observer != null) { observer.run(); return; }
         if (owner == null || !owner.playing || serviceRequested) return;

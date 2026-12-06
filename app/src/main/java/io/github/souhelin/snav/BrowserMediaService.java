@@ -33,7 +33,8 @@ public final class BrowserMediaService extends MediaSessionService {
     private MediaSession mediaSession;
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
-    private BrowserMediaCoordinator.Entry focusOwner;
+    private BrowserMediaCoordinator.Entry focusOwner, attachedOwner;
+    private final Runnable mediaChanged = this::changed;
     private boolean hasFocus, destroying;
     private PowerManager.WakeLock wakeLock;
     private long advertisedFeatures = -1;
@@ -79,7 +80,7 @@ public final class BrowserMediaService extends MediaSessionService {
                 }
             }).build();
         addSession(mediaSession);
-        bridge.observe(this::changed);
+        bridge.observe(mediaChanged);
         changed();
     }
 
@@ -89,10 +90,12 @@ public final class BrowserMediaService extends MediaSessionService {
         if (!bridge.valid(e)) {
             player.refresh();
             abandonFocus(); releaseWakeLock();
-            bridge.observe(null);
+            attachedOwner = null;
+            bridge.stopObserving(mediaChanged);
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf();
             return;
         }
+        attachedOwner = e;
         if (e.playing) {
             if (!acquireFocus()) { bridge.pause(); return; }
             if (!wakeLock.isHeld()) wakeLock.acquire(); // Held only for actual playback, never merely for a paused notification.
@@ -156,7 +159,7 @@ public final class BrowserMediaService extends MediaSessionService {
     @Override public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
         super.onStartCommand(intent, flags, startId); // Media3 handles platform/media-button transport.
         if (bridge.owner() == null) stopSelf();
-        else { bridge.observe(this::changed); changed(); }
+        else { bridge.observe(mediaChanged); changed(); }
         return START_NOT_STICKY; // Never resurrect a tab, runtime or private media after process death.
     }
     @Override public void onTaskRemoved(@Nullable Intent intent) {
@@ -165,7 +168,12 @@ public final class BrowserMediaService extends MediaSessionService {
     }
     @Override public void onDestroy() {
         destroying = true;
-        if (bridge != null) { bridge.observe(null); bridge.pause(); }
+        if (bridge != null) {
+            bridge.stopObserving(mediaChanged);
+            // A fresh play can arrive after terminal cleanup queued stopSelf, before onDestroy.
+            // Never pause that replacement source from the dying service's lifecycle callback.
+            if (attachedOwner != null && bridge.owner() == attachedOwner) bridge.pause();
+        }
         abandonFocus(); releaseWakeLock();
         unregisterReceiver(noisy);
         if (mediaSession != null) { removeSession(mediaSession); mediaSession.release(); mediaSession = null; }

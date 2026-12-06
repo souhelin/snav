@@ -210,6 +210,12 @@ public class BackgroundMediaTest {
     }
 
     @Test public void realGeckoAudioContinuesBackgroundAndScreenOffWithOsControlsMetadataAndAudioFocus() throws Exception {
+        realNativeMedia(false);
+    }
+    @Test public void realGeckoVideoWithAudioUsesTheSameBackgroundSystemSessionWithoutAnotherPlayer() throws Exception {
+        realNativeMedia(true);
+    }
+    private void realNativeMedia(boolean video) throws Exception {
         HandlerThread worker = new HandlerThread("SnavMediaFixture"); worker.start(); Handler handler = new Handler(worker.getLooper());
         WebExtension fixture = null; WebExtensionController addons = null;
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
@@ -228,14 +234,16 @@ public class BackgroundMediaTest {
                     }
                 }, "snavMediaFixture");
                 call(a, "showScreen", 2);
-                engine(a).loadUri("https://example.com/#snav-media-fixture", false);
+                engine(a).loadUri("https://example.com/#snav-media-fixture" + (video ? "-video" : ""), false);
             });
             until(() -> reply.get() != null, "Real media fixture did not load over HTTPS");
             assertFalse("Native fixture error: " + reply.get(), reply.get().has("error"));
             int[] xy = new int[2];
             scenario.onActivity(a -> { View view = a.findViewById(R.id.geckoview); view.getLocationOnScreen(xy); xy[0] += view.getWidth()/2; xy[1] += view.getHeight()/2; });
+            until(() -> reply.get().optBoolean("playButtonReady"), "Native fixture play button did not paint");
             tap(xy);
             untilPlayback(reply);
+            if (video) assertTrue("Native video did not decode its real frame", reply.get().optInt("videoWidth") > 0 && reply.get().optInt("videoHeight") > 0);
             until(() -> notification() != null && "Snav test track 1".contentEquals(notification().extras.getCharSequence(Notification.EXTRA_TITLE)), "Real page MediaSession metadata did not replace the initial fallback title");
             Notification n = notification();
             assertEquals("Snav test track 1", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString());
@@ -292,8 +300,9 @@ public class BackgroundMediaTest {
             until(() -> playing(reply), "User play after permanent focus loss failed");
             controls.getTransportControls().seekTo(119800);
             until(() -> !playing(reply) && notification() == null, "Natural media end left a session/notification behind");
+            until(() -> reply.get().optBoolean("playButtonReady"), "Replay button did not paint after natural end");
             tap(xy);
-            until(() -> playing(reply) && notification() != null, "A completed source could not start a new OS session");
+            untilPlayback(reply);
             MediaController restarted = new MediaController(PrivateBrowsingTest.context(), notification().extras.getParcelable(Notification.EXTRA_MEDIA_SESSION));
             restarted.getTransportControls().stop();
             until(() -> !playing(reply) && notification() == null, "Stop left audio or a media notification alive");
