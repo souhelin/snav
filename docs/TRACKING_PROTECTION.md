@@ -2,25 +2,27 @@
 
 ## Estado de entrega e evidência
 
-**Build e testes unitários passaram no CI; a validação instrumentada ainda está
-em correção.** Na [execução 47588605520](https://github.com/souhelin/snav/actions/runs/47588605520),
-`verify` e `material-legacy` (Android 10) passaram. O job API 35 falhou em dois
-probes de bloqueio e no teste de ícones que procurava a antiga linha Cookies.
-O teste de cookies particionados não reportou falha nessa rodada.
+**Os testes instrumentados API 35 e API 29 passaram após as correções do CI.**
+A [execução 47595530016](https://github.com/souhelin/snav/actions/runs/47595530016)
+validou os jobs `emulator` e `material-legacy` no commit `0313032`, incluindo
+bloqueio real, exceções nativas, consultas por origem, cookies particionados,
+GPC e ausência de persistência de eventos privados nas estatísticas.
 
-O probe usava `tracking.example.com` a partir de `example.com` (mesmo site),
-além de não ser uma entrada embutida de `moztest-track-simple` no Gecko 161.
-Foi corrigido para `https://itisatracker.org/tracker.js`, que consta em
-`LookupCache.cpp` e é terceiro em relação a todos os documentos do fixture.
-Mantidas as asserções de bloqueio real, exceção e estatísticas privadas. O teste
-de ícones agora navega à seção de proteção e verifica os símbolos shield/cookie
-nos destinos reais, sem alterar a interface. A [rodada 47594832556](https://github.com/souhelin/snav/actions/runs/47594832556)
-passou nesses probes, mas revelou a obtenção indevida do `StorageController`
-no worker de exceções (`getStorageController` exige UI thread). O controller
-agora é capturado uma vez na inicialização, como o `ContentBlockingController`,
-e reutilizado nas consultas/limpezas com seus contratos próprios de thread.
-Adicionados teste estático de regressão e consulta nativa por origem após criar
-uma exceção. Nova rodada do CI pendente.
+O job `verify` dessa mesma execução encontrou HTTP 429 no Maven Central ao
+procurar o GeckoView, apesar de essa dependência ser publicada pela Mozilla.
+A resolução do grupo `org.mozilla.geckoview` agora é exclusiva do repositório
+oficial já utilizado, evitando probes em Google/Maven Central. Nenhuma versão,
+artefato ou validação TLS foi alterada. Nova rodada completa pendente.
+
+Correções anteriores nesta sequência:
+- `tracking.example.com`, do mesmo site que `example.com` e fora da tabela
+  embutida, foi substituído no fixture por `https://itisatracker.org/tracker.js`,
+  presente em `moztest-track-simple` do `LookupCache.cpp` do Gecko 161.
+- O teste de ícones passou a navegar à seção de proteção e conferir os símbolos
+  shield/cookie nos destinos reais, sem alterar a interface.
+- `StorageController` passou a ser obtido na inicialização/main thread e
+  reutilizado nas operações de worker; `getStorageController` exige UI thread.
+  As asserções nativas não foram removidas nem transformadas em skips.
 
 Dependência mantida sem atualização: `org.mozilla.geckoview:geckoview:161.0.20261130185826`.
 APIs conferidas nas fontes oficiais e no `api.txt` da tag `FIREFOX_161_0_RELEASE`.
@@ -30,7 +32,7 @@ Gecko foi utilizada; as chaves `etp_*` são preferências locais do **Snav**.
 
 ### Verificações executadas neste ambiente
 
-- 27 testes Python de políticas/infraestrutura: **passaram**, incluindo sete
+- 28 testes Python de políticas/infraestrutura: **passaram**, incluindo oito
   verificações de contratos de fonte para esta integração. Não executam o Gecko.
 - 62 fontes Java analisados sintaticamente; 84 XML e manifests JSON dos fixtures
   analisados: **passaram**. Não equivalem a compilação Android.
@@ -43,7 +45,7 @@ Gecko foi utilizada; as chaves `etp_*` são preferências locais do **Snav**.
   TLS não foi desativada para contornar a restrição.
 - Instrumentação `connectedDebugAndroidTest`: também tentada novamente com
   Java 17 e bloqueada pelo mesmo download de Gradle. SDK/emulador não estão
-  configurados localmente. **Nenhum teste Android desta revisão executou.**
+  configurados localmente. **A execução local permaneceu bloqueada; os resultados Android acima são do CI.**
 - Build release/assinatura não executadas. Nenhum APK desta revisão foi validado.
 
 ## Arquitetura e alterações
@@ -174,10 +176,11 @@ como zero fictício. Desligar estatísticas interrompe registros futuros; apagar
 
 A fonte oficial `WindowGlobalParent::MaybeReportContentBlockingLog` verifica
 `UsePrivateBrowsing()` e não chama `ContentBlockingLog::ReportLog` no privado.
-A persistência é agregada por tipo/dia no banco nativo. Ainda falta o teste de
-execução que demonstre a exclusão de eventos privados nesta integração.
+A persistência é agregada por tipo/dia no banco nativo. O teste nativo `nativeDatabaseDoesNotPersistPrivateTrackingEvents` passou na
+execução API 35 indicada acima; isso cobre o cenário exercitado, não uma auditoria
+universal de todos os mecanismos internos do Gecko.
 
-## Testes nativos preparados — execução pendente
+## Cobertura dos testes nativos
 
 - `TrackingProtectionTest`: migração do booleano antigo; valores reais dos
   getters do runtime para cada nível e cada controle personalizado; preservação
@@ -195,7 +198,7 @@ execução que demonstre a exclusão de eventos privados nesta integração.
   de estatísticas. Falha de rede/classificador causa falha do teste, não skip.
 - Compatibilidade ampla de sites, purga após o prazo de bounce tracking,
   stripping com listas reais, eficácia das mitigações de fingerprinting,
-  execução do teste de exclusão de estatísticas privadas e persistência após **morte real do processo**
+  persistência após **morte real do processo**
   ainda não foram demonstradas. Recriar Activity não equivale a matar o processo.
 
 Comandos para validar em ambiente Android/Java 17 configurado:
@@ -219,7 +222,7 @@ python3 -m unittest discover -s .github/scripts/tests -v
 - Rigoroso pode quebrar sites; exceções reduzem privacidade intencionalmente e
   só são criadas após confirmação. Não se promete anonimato, bloqueio absoluto,
   eliminação de fingerprinting ou auditoria completa de segurança.
-- Pendente: build/instrumentação Android, inspeção visual/TalkBack/fontes grandes,
+- Pendente: rodada completa após o ajuste de repositório, inspeção visual/TalkBack/fontes grandes,
   sites reais dependentes de recursos bloqueados, OEMs e sessões longas.
 
 ## Referências oficiais consultadas

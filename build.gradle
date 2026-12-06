@@ -16,8 +16,13 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        maven {
-            url 'https://maven.mozilla.org/maven2/'
+        // GeckoView is published by Mozilla, not Maven Central. Do not probe
+        // other repositories (which may reject/rate-limit this missing group).
+        exclusiveContent {
+            forRepository {
+                maven { url 'https://maven.mozilla.org/maven2/' }
+            }
+            filter { includeGroup('org.mozilla.geckoview') }
         }
     }
 }

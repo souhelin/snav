@@ -25,6 +25,11 @@ class TrackingProtectionPolicyTest(unittest.TestCase):
         self.assertNotRegex(POLICY, r'"(?:privacy\.|network\.cookie\.|urlclassifier\.)')
         self.assertNotIn('WebView', POLICY)
 
+    def test_gecko_dependency_is_resolved_only_from_the_official_mozilla_repository(self):
+        build = (ROOT / 'build.gradle').read_text()
+        self.assertRegex(build, r"exclusiveContent\s*\{\s*forRepository\s*\{\s*maven\s*\{\s*url 'https://maven.mozilla.org/maven2/'")
+        self.assertIn("filter { includeGroup('org.mozilla.geckoview') }", build)
+
     def test_modes_apply_before_open_and_existing_session_gates_remain_native(self):
         self.assertIn('strict ? ContentBlocking.EtpLevel.STRICT : ContentBlocking.EtpLevel.DEFAULT', POLICY)
         self.assertIn('ContentBlocking.EtpCategory.CUSTOM', POLICY)
