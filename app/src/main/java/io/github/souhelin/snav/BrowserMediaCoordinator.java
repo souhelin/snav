@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import java.io.ByteArrayOutputStream;
 import java.util.IdentityHashMap;
+import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -169,7 +170,11 @@ final class BrowserMediaCoordinator {
     void stop() {
         Entry e = owner;
         if (e == null) return;
-        if (valid(e)) { e.media.pause(); e.media.stop(); }
+        if (valid(e)) {
+            e.media.pause();
+            e.media.notifySystemAudioFocusChange(MediaSession.SYSTEM_AUDIO_FOCUS_PERMANENT_LOSS);
+            e.media.stop();
+        }
         ended(e.tab, e.media);
     }
     void focusLost(boolean transientLoss) {
@@ -193,27 +198,37 @@ final class BrowserMediaCoordinator {
         artworkPending = true;
         Image image = e.artwork;
         long revision = e.artworkRevision;
-        image.getBitmap(256).accept(bitmap -> artworkWorker.execute(() -> {
-            byte[] result = null;
-            try {
-                if (bitmap != null && !bitmap.isRecycled()) {
-                    ByteArrayOutputStream output = new ByteArrayOutputStream();
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
-                    if (output.size() <= 512 * 1024) result = output.toByteArray();
-                }
-            } catch (RuntimeException | OutOfMemoryError ignored) { }
-            byte[] bytes = result;
-            main.post(() -> artworkFinished(e, image, revision, bytes));
-        }), error -> main.post(() -> artworkFinished(e, image, revision, null)));
+        WeakReference<Entry> reference = new WeakReference<>(e);
+        try {
+            image.getBitmap(256).accept(bitmap -> artworkWorker.execute(() -> {
+                byte[] result = null;
+                Bitmap scaled = null;
+                try {
+                    if (bitmap != null && !bitmap.isRecycled()) {
+                        int width = bitmap.getWidth(), height = bitmap.getHeight();
+                        float scale = Math.min(1f, 256f / Math.max(width, height));
+                        scaled = Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(width * scale)),
+                            Math.max(1, Math.round(height * scale)), true);
+                        ByteArrayOutputStream output = new ByteArrayOutputStream();
+                        scaled.compress(Bitmap.CompressFormat.PNG, 100, output);
+                        if (output.size() <= 512 * 1024) result = output.toByteArray();
+                    }
+                } catch (RuntimeException | OutOfMemoryError ignored) { }
+                finally { if (scaled != null && scaled != bitmap) scaled.recycle(); }
+                byte[] bytes = result;
+                main.post(() -> artworkFinished(reference, image, revision, bytes));
+            }), error -> main.post(() -> artworkFinished(reference, image, revision, null)));
+        } catch (RuntimeException | OutOfMemoryError error) { artworkFinished(reference, image, revision, null); }
     }
-    private void artworkFinished(Entry e, Image image, long revision, byte[] bytes) {
+    private void artworkFinished(WeakReference<Entry> reference, Image image, long revision, byte[] bytes) {
         artworkPending = false;
+        Entry e = reference.get();
         if (owner == e && valid(e) && e.artworkRevision == revision) {
             e.artworkData = bytes;
             if (observer != null) observer.run();
             // Failure keeps text-only notification. Do not poll/retry the same artwork.
         }
-        if (owner != e || e.artwork != image || e.artworkRevision != revision) loadArtwork();
+        if (e == null || owner != e || e.artwork != image || e.artworkRevision != revision) loadArtwork();
     }
     private static String bounded(String text, String fallback) {
         if (text == null || text.trim().isEmpty()) return fallback;

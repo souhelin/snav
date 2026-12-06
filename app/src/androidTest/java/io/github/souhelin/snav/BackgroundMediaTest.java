@@ -17,6 +17,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 import android.view.KeyEvent;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import androidx.lifecycle.Lifecycle;
@@ -81,6 +82,16 @@ public class BackgroundMediaTest {
         long end = SystemClock.uptimeMillis() + 45000;
         do { if (condition.getAsBoolean()) return; SystemClock.sleep(50); } while (SystemClock.uptimeMillis() < end);
         fail(message);
+    }
+    private static void untilPlayback(AtomicReference<JSONObject> reply) {
+        long end = SystemClock.uptimeMillis() + 45000;
+        while (SystemClock.uptimeMillis() < end) {
+            if (playing(reply) && notification() != null) return;
+            SystemClock.sleep(50);
+        }
+        AtomicReference<String> owner = new AtomicReference<>();
+        main(() -> owner.set(bridge().owner() == null ? "none" : "playing=" + bridge().owner().playing + ", features=" + bridge().owner().features));
+        fail("Native playback/notification missing; fixture=" + reply.get() + "; bridge=" + owner.get() + "; notification=" + (notification() != null));
     }
     private static Notification notification() {
         for (StatusBarNotification n : PrivateBrowsingTest.context().getSystemService(NotificationManager.class).getActiveNotifications())
@@ -192,7 +203,9 @@ public class BackgroundMediaTest {
         long now = SystemClock.uptimeMillis();
         for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
             MotionEvent event = MotionEvent.obtain(now, now + (action == MotionEvent.ACTION_UP ? 80 : 0), action, xy[0], xy[1], 0);
-            InstrumentationRegistry.getInstrumentation().getUiAutomation().injectInputEvent(event, true); event.recycle();
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            assertTrue("Native touchscreen injection failed", InstrumentationRegistry.getInstrumentation().getUiAutomation().injectInputEvent(event, true));
+            event.recycle();
         }
     }
 
@@ -222,7 +235,7 @@ public class BackgroundMediaTest {
             int[] xy = new int[2];
             scenario.onActivity(a -> { View view = a.findViewById(R.id.geckoview); view.getLocationOnScreen(xy); xy[0] += view.getWidth()/2; xy[1] += view.getHeight()/2; });
             tap(xy);
-            until(() -> playing(reply) && notification() != null, "Gecko did not start real audio / Media3 notification");
+            untilPlayback(reply);
             Notification n = notification();
             assertEquals("Snav test track 1", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString());
             assertEquals("example.com", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString());

@@ -224,14 +224,14 @@ public final class GeckoEngineController {
         targetSession.setMediaSessionDelegate(new MediaSession.Delegate() {
             @Override public void onActivated(GeckoSession current, MediaSession media) {
                 TabSessionState state = sessions.get(current);
-                if (closed || state == null) return;
+                if (closed || state == null || state.contentLost) return;
                 state.mediaSession = media;
                 mediaCoordinator.activated(current, media);
                 if (current == session) mediaSession = media;
             }
             @Override public void onDeactivated(GeckoSession current, MediaSession media) {
                 TabSessionState state = sessions.get(current);
-                if (closed || state == null) return;
+                if (closed || state == null || state.contentLost) return;
                 mediaCoordinator.ended(current, media);
                 if (state.mediaSession == media) {
                     state.mediaSession = null;
@@ -248,7 +248,7 @@ public final class GeckoEngineController {
             }
             @Override public void onPlay(GeckoSession current, MediaSession media) {
                 TabSessionState state = sessions.get(current);
-                if (closed || state == null) return;
+                if (closed || state == null || state.contentLost) return;
                 state.mediaSession = media;
                 state.mediaPlaying = true;
                 mediaCoordinator.played(current, media);
@@ -256,14 +256,14 @@ public final class GeckoEngineController {
             }
             @Override public void onPause(GeckoSession current, MediaSession media) {
                 TabSessionState state = sessions.get(current);
-                if (closed || state == null || state.mediaSession != media) return;
+                if (closed || state == null || state.contentLost || state.mediaSession != media) return;
                 state.mediaPlaying = false;
                 mediaCoordinator.paused(current, media);
                 if (current == session) updateMediaPlaying(false);
             }
             @Override public void onStop(GeckoSession current, MediaSession media) {
                 TabSessionState state = sessions.get(current);
-                if (closed || state == null || state.mediaSession != media) return;
+                if (closed || state == null || state.contentLost || state.mediaSession != media) return;
                 state.mediaPlaying = false;
                 mediaCoordinator.ended(current, media);
                 if (current == session) updateMediaPlaying(false);
@@ -280,7 +280,7 @@ public final class GeckoEngineController {
             @Override public void onFullscreen(GeckoSession current, MediaSession media,
                                                boolean enabled, MediaSession.ElementMetadata meta) {
                 TabSessionState state = sessions.get(current);
-                if (closed || state == null) return;
+                if (closed || state == null || state.contentLost) return;
                 state.mediaSession = media;
                 if (current == session) {
                     mediaSession = media;

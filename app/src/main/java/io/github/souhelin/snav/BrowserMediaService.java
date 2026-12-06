@@ -15,6 +15,10 @@ import android.os.Process;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.common.Player;
+import androidx.media3.session.CommandButton;
+import java.util.ArrayList;
+import org.mozilla.geckoview.MediaSession.Feature;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
@@ -32,6 +36,7 @@ public final class BrowserMediaService extends MediaSessionService {
     private BrowserMediaCoordinator.Entry focusOwner;
     private boolean hasFocus, destroying;
     private PowerManager.WakeLock wakeLock;
+    private long advertisedFeatures = -1;
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) bridge.pause();
@@ -96,6 +101,19 @@ public final class BrowserMediaService extends MediaSessionService {
             if (!e.interrupted) abandonFocus();
         }
         player.refresh();
+        if (mediaSession != null && advertisedFeatures != e.features) {
+            advertisedFeatures = e.features;
+            ArrayList<CommandButton> buttons = new ArrayList<>();
+            if (e.supports(Feature.PREVIOUS_TRACK)) buttons.add(new CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+                .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM).setDisplayName("Faixa anterior").setSlots(CommandButton.SLOT_BACK).build());
+            else if (e.supports(Feature.SEEK_BACKWARD)) buttons.add(new CommandButton.Builder(CommandButton.ICON_REWIND)
+                .setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName("Retroceder").setSlots(CommandButton.SLOT_BACK).build());
+            if (e.supports(Feature.NEXT_TRACK)) buttons.add(new CommandButton.Builder(CommandButton.ICON_NEXT)
+                .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM).setDisplayName("Próxima faixa").setSlots(CommandButton.SLOT_FORWARD).build());
+            else if (e.supports(Feature.SEEK_FORWARD)) buttons.add(new CommandButton.Builder(CommandButton.ICON_FAST_FORWARD)
+                .setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName("Avançar").setSlots(CommandButton.SLOT_FORWARD).build());
+            mediaSession.setMediaButtonPreferences(buttons);
+        }
     }
 
     boolean acquireFocus() {

@@ -13,7 +13,7 @@ if (location.hash === '#snav-media-fixture') {
   for (let i = 0; i < samples; i++) view.setInt16(44 + i * 2, Math.sin(i * 440 * Math.PI * 2 / sampleRate) * 2000, true);
   audio.src = URL.createObjectURL(new Blob([wav], {type: 'audio/wav'}));
   audio.controls = true; document.body.append(audio);
-  let track = 1, next = 0, previous = 0;
+  let track = 1, next = 0, previous = 0, clicked = 0, playError = '';
   const metadata = () => {
     navigator.mediaSession.metadata = new MediaMetadata({ title: `Snav test track ${track}`, artist: 'Fixture artist',
       artwork: [{src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGNQSEigKWIYtWDUglELRi0YtWDUglELRi0YtWDUglELhooFAEpogC5nJ0scAAAAAElFTkSuQmCC', sizes:'32x32', type:'image/png'}] });
@@ -29,14 +29,14 @@ if (location.hash === '#snav-media-fixture') {
   navigator.mediaSession.setActionHandler('seekbackward', () => { audio.currentTime = Math.max(0, audio.currentTime - 10); });
   const start = document.createElement('button'); start.textContent = 'Play test media';
   Object.assign(start.style, {position:'fixed', inset:'0', width:'100%', height:'100%', zIndex:'2147483647'});
-  start.onclick = () => { audio.play().catch(() => {}); start.remove(); };
+  start.onclick = () => { clicked++; audio.play().catch(error => { playError = String(error); }); start.remove(); };
   document.body.append(start);
   audio.onended = () => document.body.append(start);
   setInterval(() => {
     if (Number.isFinite(audio.duration)) navigator.mediaSession.setPositionState({ duration: audio.duration,
       position: audio.currentTime, playbackRate: audio.playbackRate });
     browser.runtime.sendNativeMessage('snavMediaFixture', { ready:true, time:audio.currentTime, paused:audio.paused,
-      next, previous, duration:audio.duration }).catch(() => {});
+      next, previous, clicked, playError, readyState:audio.readyState, mediaError:audio.error ? audio.error.code : null, duration:audio.duration }).catch(() => {});
   }, 250);
  } catch (error) {
    browser.runtime.sendNativeMessage('snavMediaFixture', {error:String(error)}).catch(() => {});
