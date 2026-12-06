@@ -80,9 +80,10 @@ autoplay, isolamento de cookies, permissões de sites ou segurança Gecko foi in
 - Transparência: a execução paralela do [CI PR](https://github.com/souhelin/snav/actions/runs/47674911660)
   aprovou build/API 29, mas sua primeira API 35 perdeu foco em vários testes de toque. O diagnóstico
   mostrou **Application Not Responding: com.google.android.apps.nexuslauncher** sobre o navegador.
-  Foi solicitada reexecução isolada desse job, sem alterar código/asserts; ela ainda estava pendente
-  quando a execução completa paralela do push, acima, terminou aprovada. Não se ocultou essa falha
-  nem se tratou o primeiro job como aprovado.
+  Foi solicitada reexecução isolada desse job, sem alterar código/asserts, depois cancelada pela
+  regra de concorrência ao publicar apenas esta documentação. A execução completa paralela do
+  push, acima, já havia terminado aprovada. Não se ocultou a falha nem se tratou o primeiro job
+  como aprovado.
 - 49 testes Python locais, análise sintática dos 72 arquivos Java, `node --check` da fixture e
   `git diff --check` aprovados. Parser/testes estruturais não substituem compilação ou playback.
 - As rodadas anteriores detectaram falhas reais e de fixture: permissão da extensão, sincronização
