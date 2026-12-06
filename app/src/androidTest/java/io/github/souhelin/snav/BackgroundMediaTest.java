@@ -304,7 +304,7 @@ public class BackgroundMediaTest {
             // ActivityScenario resumes lifecycle callbacks but does not necessarily reorder the
             // task/window above Launcher after STOP + keyguard. Restore real input focus as a user does.
             scenario.onActivity(a -> a.startActivity(new android.content.Intent(a.getIntent())
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
+                .setFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
             AtomicReference<Boolean> focused = new AtomicReference<>(false);
             until(() -> { scenario.onActivity(a -> focused.set(a.hasWindowFocus())); return focused.get(); }, "Browser task did not regain real window focus");
             AudioManager audio = PrivateBrowsingTest.context().getSystemService(AudioManager.class);
