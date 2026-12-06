@@ -191,6 +191,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 	private SharedPreferences Dados;
 	private BrowserLibraryStore browserLibraryStore;
 	private final ArrayList<BrowserTab> browserTabs = new ArrayList<>();
+    // Bounded, Activity-local snapshots only: never retain a closed session or private tab.
+    private final ArrayList<BrowserTab> recentlyClosedTabs = new ArrayList<>();
 	private int activeBrowserTab = 0;
 	private TextView tabCounterButton;
 	private TextView toolbarTabCounterButton;
@@ -1531,6 +1533,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         pendingPrivateRequest = false;
         pendingPrivateUrl = null;
         closePrivateBrowsing();
+        recentlyClosedTabs.clear();
         PrivateBrowsingService.stop(this);
         for (File file : privateImageExports) file.delete();
         privateImageExports.clear();
@@ -3637,8 +3640,91 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         switchBrowserTab(next);
     }
 
+    /** Copy only metadata/native in-memory state; no live session or Bitmap is shared. */
+    private BrowserTab copyBrowserTab(BrowserTab source) {
+        GeckoSession.SessionState state = source.state;
+        String url = source.url;
+        if (geckoEngine != null && geckoEngine.ownsSession(source.geckoSession)) {
+            GeckoSession.SessionState latest = geckoEngine.getSessionState(source.geckoSession);
+            if (latest != null) state = latest;
+            String current = geckoEngine.getCurrentUri(source.geckoSession);
+            if (current != null && !current.isEmpty()) url = current;
+        }
+        BrowserTab copy = new BrowserTab(source.title, url,
+            state == null ? null : new GeckoSession.SessionState(state));
+        copy.desktopMode = source.desktopMode;
+        copy.privateMode = source.privateMode;
+        return copy;
+    }
+
+    private void rememberClosedBrowserTab(BrowserTab tab) {
+        if (tab.privateMode) return;
+        recentlyClosedTabs.add(copyBrowserTab(tab));
+        if (recentlyClosedTabs.size() > 12) recentlyClosedTabs.remove(0);
+    }
+
+    private void duplicateBrowserTab(int index) {
+        if (index < 0 || index >= browserTabs.size() || geckoEngine == null) return;
+        if (browserTabs.size() >= 12) {
+            showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
+            return;
+        }
+        BrowserTab source = browserTabs.get(index);
+        if (source.privateMode && !preparePrivateBrowsing(source.url)) return;
+        BrowserTab copy = copyBrowserTab(source);
+        browserTabs.add(copy);
+        switchBrowserTab(browserTabs.size() - 1);
+        if (activeTabsRefreshCallback != null) activeTabsRefreshCallback.run();
+    }
+
+    private void reopenClosedBrowserTab() {
+        if (recentlyClosedTabs.isEmpty() || geckoEngine == null) return;
+        if (browserTabs.size() >= 12) {
+            showFeedback("Você pode abrir até 12 abas", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
+            return; // Do not consume the snapshot when the limit prevents reopening.
+        }
+        BrowserTab restored = recentlyClosedTabs.remove(recentlyClosedTabs.size() - 1);
+        browserTabs.add(restored);
+        switchBrowserTab(browserTabs.size() - 1);
+        if (activeTabsRefreshCallback != null) activeTabsRefreshCallback.run();
+    }
+
+    private boolean moveBrowserTab(int from, int to) {
+        if (from < 0 || to < 0 || from >= browserTabs.size() || to >= browserTabs.size() || from == to) return false;
+        BrowserTab selected = browserTabs.get(activeBrowserTab);
+        BrowserTab moved = browserTabs.remove(from);
+        browserTabs.add(to, moved);
+        activeBrowserTab = browserTabs.indexOf(selected);
+        // Reorder identities, not session state. No select/restore/load operation is needed.
+        persistBrowserTabs();
+        if (activeTabsRefreshCallback != null) activeTabsRefreshCallback.run();
+        return true;
+    }
+
+    private void closeOtherBrowserTabs(int index) {
+        if (index < 0 || index >= browserTabs.size() || browserTabs.size() <= 1) return;
+        BrowserTab keep = browserTabs.get(index);
+        switchBrowserTab(index);
+        for (int i = browserTabs.size() - 1; i >= 0; i--) {
+            BrowserTab removed = browserTabs.get(i);
+            if (removed == keep) continue;
+            rememberClosedBrowserTab(removed);
+            browserTabs.remove(i);
+            activeBrowserTab = browserTabs.indexOf(keep);
+            if (geckoEngine != null && removed.geckoSession != null) geckoEngine.closeTabSession(removed.geckoSession);
+            removed.geckoSession = null;
+            removed.state = null;
+            removed.thumbnail = null;
+        }
+        updateTabCounter();
+        persistBrowserTabs();
+        updateTopBar();
+        if (activeTabsRefreshCallback != null) activeTabsRefreshCallback.run();
+    }
+
     private void closeBrowserTab(int index) {
         if (index < 0 || index >= browserTabs.size()) return;
+        rememberClosedBrowserTab(browserTabs.get(index));
         if (isInBrowserFullScreenOrPip()) exitBrowserFullScreen();
         if (browserTabs.size() <= 1) {
             if (isPrivateTab()) {
@@ -3712,6 +3798,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         loadingPageUrl = null;
         finishPageProgress();
         if (pageErrorView != null) pageErrorView.setVisibility(View.GONE);
+        for (BrowserTab tab : browserTabs) rememberClosedBrowserTab(tab);
         GeckoSession freshSession = geckoEngine == null ? null : geckoEngine.replaceActiveWithFreshSession();
         for (BrowserTab tab : browserTabs) {
             tab.thumbnail = null;
@@ -5001,6 +5088,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 
         scrollBody.addView(emptySearchState, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         scroll.addView(scrollBody, new FrameLayout.LayoutParams(-1, -1));
+        scroll.setOnDragListener((view, event) -> {
+            if (!(event.getLocalState() instanceof BrowserTab) || searchMode[0]) return false;
+            if (event.getAction() == android.view.DragEvent.ACTION_DRAG_LOCATION) {
+                int edge = dp(64);
+                if (event.getY() < edge) scroll.scrollBy(0, -dp(24));
+                else if (event.getY() > scroll.getHeight() - edge) scroll.scrollBy(0, dp(24));
+            }
+            return true;
+        });
         mainColumn.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         final LinearLayout bottomBar = new LinearLayout(this);
@@ -5076,12 +5172,15 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         overflowMenuList.setOrientation(LinearLayout.VERTICAL);
         overflowMenuList.setMinimumWidth(dp(224));
         overflowMenuList.setPadding(0, dp(6), 0, dp(6));
-        overflowMenuCard.addView(overflowMenuList, new FrameLayout.LayoutParams(-1, -2));
+        ScrollView overflowMenuScroll = new ScrollView(this);
+        overflowMenuScroll.addView(overflowMenuList, new ScrollView.LayoutParams(-1, -2));
+        overflowMenuCard.addView(overflowMenuScroll, new FrameLayout.LayoutParams(-1, -2));
 
         FrameLayout.LayoutParams overflowCardParams =
             new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
         overflowCardParams.setMarginStart(dp(16));
         overflowCardParams.bottomMargin = dp(80);
+        overflowCardParams.topMargin = dp(16);
         overflowOverlay.addView(overflowMenuCard, overflowCardParams);
         panelRoot.addView(overflowOverlay, new FrameLayout.LayoutParams(-1, -1));
 
@@ -5135,7 +5234,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     return;
                 }
                 emptySearchState.setVisibility(View.GONE);
-                populateTabCardsGrid(gridContainer, matchedIndices, columnCount[0],
+                populateTabCardsGrid(gridContainer, matchedIndices, columnCount[0], false,
                     cardSurfaceColor, activeCardSurfaceColor, previewSurfaceColor,
                     primaryColor, inactiveStrokeColor, onSurfaceColor, onSurfaceVariantColor,
                     rippleColor, index -> {
@@ -5149,7 +5248,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                 for (int i = 0; i < browserTabs.size(); i++) {
                     allIndices.add(i);
                 }
-                populateTabCardsGrid(gridContainer, allIndices, columnCount[0],
+                populateTabCardsGrid(gridContainer, allIndices, columnCount[0], true,
                     cardSurfaceColor, activeCardSurfaceColor, previewSurfaceColor,
                     primaryColor, inactiveStrokeColor, onSurfaceColor, onSurfaceVariantColor,
                     rippleColor, index -> {
@@ -5229,7 +5328,27 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     overflowOverlay.setVisibility(View.GONE);
                     hideKeyboard.run(); sheet.dismiss(); createBrowserTab(null, true);
                 });
+            addMenuCardDivider(overflowMenuList, dividerColor);
+            addTabsOverflowRow(overflowMenuList, R.drawable.ms_tab_duplicate, "Duplicar aba atual",
+                onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
+                    overflowOverlay.setVisibility(View.GONE);
+                    duplicateBrowserTab(activeBrowserTab);
+                });
+            if (!recentlyClosedTabs.isEmpty()) {
+                addMenuCardDivider(overflowMenuList, dividerColor);
+                addTabsOverflowRow(overflowMenuList, R.drawable.ms_tab, "Reabrir última aba fechada",
+                    onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
+                        overflowOverlay.setVisibility(View.GONE);
+                        reopenClosedBrowserTab();
+                    });
+            }
             if (browserTabs.size() > 1) {
+                addMenuCardDivider(overflowMenuList, dividerColor);
+                addTabsOverflowRow(overflowMenuList, R.drawable.ms_close, "Fechar outras abas",
+                    onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
+                        overflowOverlay.setVisibility(View.GONE);
+                        closeOtherBrowserTabs(activeBrowserTab);
+                    });
                 addMenuCardDivider(overflowMenuList, dividerColor);
                 addTabsOverflowRow(overflowMenuList, R.drawable.ms_close, "Fechar aba atual",
                     onSurfaceColor, onSurfaceVariantColor, rippleColor, () -> {
@@ -5355,7 +5474,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    private void populateTabCardsGrid(LinearLayout gridContainer, List<Integer> tabIndices, int columns,
+    private void populateTabCardsGrid(LinearLayout gridContainer, List<Integer> tabIndices, int columns, boolean allowReorder,
         int cardSurfaceColor, int activeCardSurfaceColor, int previewSurfaceColor,
         int primaryColor, int inactiveStrokeColor, int onSurfaceColor, int onSurfaceVariantColor,
         int rippleColor, final IntConsumerAction onSelectTab) {
@@ -5378,6 +5497,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                         activeCardSurfaceColor, previewSurfaceColor, primaryColor,
                         inactiveStrokeColor, onSurfaceColor, onSurfaceVariantColor,
                         rippleColor, onSelectTab);
+                    if (allowReorder) bindTabReordering(card, browserTabs.get(tabIndex));
                     row.addView(card, cellParams);
                 } else {
                     View spacer = new View(this);
@@ -5390,6 +5510,34 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             }
             gridContainer.addView(row, rowParams);
         }
+    }
+
+    private void bindTabReordering(MaterialCardView card, BrowserTab tab) {
+        card.setOnLongClickListener(view -> browserTabs.contains(tab) && view.startDragAndDrop(
+            android.content.ClipData.newPlainText("", ""), new View.DragShadowBuilder(view), tab, 0));
+        card.setOnDragListener((view, event) -> {
+            if (!(event.getLocalState() instanceof BrowserTab) || !browserTabs.contains(tab)
+                || !browserTabs.contains(event.getLocalState())) return false;
+            switch (event.getAction()) {
+                case android.view.DragEvent.ACTION_DRAG_ENTERED: view.setAlpha(0.65f); break;
+                case android.view.DragEvent.ACTION_DRAG_EXITED:
+                case android.view.DragEvent.ACTION_DRAG_ENDED: view.setAlpha(1f); break;
+                case android.view.DragEvent.ACTION_DROP:
+                    view.setAlpha(1f);
+                    return moveBrowserTab(browserTabs.indexOf(event.getLocalState()), browserTabs.indexOf(tab));
+                default: break;
+            }
+            return true;
+        });
+        // Equivalent operations for TalkBack/keyboard accessibility, without extra visual controls.
+        androidx.core.view.ViewCompat.addAccessibilityAction(card, "Mover aba para antes", (view, args) -> {
+            int index = browserTabs.indexOf(tab);
+            return moveBrowserTab(index, index - 1);
+        });
+        androidx.core.view.ViewCompat.addAccessibilityAction(card, "Mover aba para depois", (view, args) -> {
+            int index = browserTabs.indexOf(tab);
+            return moveBrowserTab(index, index + 1);
+        });
     }
 
     private MaterialCardView createTabCardView(final int tabIndex, int cardSurfaceColor,
@@ -5413,7 +5561,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         card.setClickable(true);
         card.setFocusable(true);
         card.setContentDescription((isActive ? "Aba atual, " : "Aba, ") + displayTitle + ", " + displaySubtitle);
-        card.setOnClickListener(v -> onSelectTab.accept(tabIndex));
+        card.setOnClickListener(v -> {
+            int currentIndex = browserTabs.indexOf(tab);
+            if (currentIndex >= 0) onSelectTab.accept(currentIndex);
+        });
 
         LinearLayout inner = new LinearLayout(this);
         inner.setOrientation(LinearLayout.VERTICAL);
@@ -5461,7 +5612,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         closeMask.setShape(GradientDrawable.OVAL);
         closeMask.setColor(Color.WHITE);
         closeBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), null, closeMask));
-        closeBtn.setOnClickListener(v -> closeBrowserTab(tabIndex));
+        closeBtn.setOnClickListener(v -> closeBrowserTab(browserTabs.indexOf(tab)));
         header.addView(closeBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         inner.addView(header, new LinearLayout.LayoutParams(-1, -2));
@@ -8037,6 +8188,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                         tab.geckoSession = null;
                     }
                     browserTabs.clear();
+                    recentlyClosedTabs.clear();
                     BrowserTab fresh = new BrowserTab("Nova aba", null, null);
                     if (geckoEngine != null) fresh.geckoSession = geckoEngine.getSession();
                     browserTabs.add(fresh);
