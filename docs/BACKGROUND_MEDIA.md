@@ -57,14 +57,40 @@ quando a sessão/notificação está pronta. Se o SO negar início/promoção/fo
 sem tentativa de contornar restrições de background. Nenhum bypass de HTTPS/TLS, política de
 autoplay, isolamento de cookies, permissões de sites ou segurança Gecko foi introduzido.
 
-## Validação (em andamento)
+## Validação
 
 - Build local tentado: `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest`.
   Sandbox sem Java/JAVA_HOME: validação Android depende do CI, não do parser.
 - Testes Python estruturais não comprovam áudio nem integração Android.
-- BackgroundMediaTest inclui testes de transporte delegado/identidade, descarte de callbacks,
-  comandos suportados, privacidade e ciclo de vida; além de HTML audio real acionado por toque,
-  notificação/token/metadata, media buttons, background/tela apagada e foco de áudio Android.
-- Fixture WebExtension/WAV gerada fica somente em APK de teste; não é distribuída em produção.
-- Ainda pendente execução do CI e avaliação de hardware Bluetooth/chamadas reais. Emulador não
-  comprova comportamento em todos os fones, versões/OEMs ou chamadas de telefonia reais.
+- BackgroundMediaTest tem cinco testes: três de transporte delegado/identidade, descarte de
+  callbacks, comandos suportados, privacidade e ciclo de vida; dois de reprodução real pelo
+  Gecko (áudio WAV e vídeo WebM VP8/Vorbis), iniciada por toque, sem decoder/player de teste.
+- Ambos os testes reais verificam progresso após troca/fechamento de outra aba, Activity parada,
+  tela apagada, media keys play/pause, next/previous, seek absoluto com posição devolvida ao SO,
+  título/site/artwork, foco transitório/permanente, término natural, replay e stop sem notificação órfã.
+  São observações de estado nativo em emulador; não uma avaliação perceptiva de som audível.
+- Fixture WebExtension/WAV/WebM sintética fica somente no APK de teste; não é distribuída em
+  produção. HTTPS externo example.com é usado como origem, sem ignorar certificados.
+- Código validado: `1faaf1e`. [API 26 mínima aprovada](https://github.com/souhelin/snav/actions/runs/47674911748).
+  [Build Gecko aprovado](https://github.com/souhelin/snav/actions/runs/47674911682).
+  [CI completo do push aprovado](https://github.com/souhelin/snav/actions/runs/47674905840):
+  build/unitários, seleção API 29 e suíte completa API 35, incluindo regressões de navegação,
+  abas/formulários e restauração em processos separados com morte real do processo.
+  Todos esses resultados são do mesmo SHA de código `1faaf1e`.
+- Transparência: a execução paralela do [CI PR](https://github.com/souhelin/snav/actions/runs/47674911660)
+  aprovou build/API 29, mas sua primeira API 35 perdeu foco em vários testes de toque. O diagnóstico
+  mostrou **Application Not Responding: com.google.android.apps.nexuslauncher** sobre o navegador.
+  Foi solicitada reexecução isolada desse job, sem alterar código/asserts; ela ainda estava pendente
+  quando a execução completa paralela do push, acima, terminou aprovada. Não se ocultou essa falha
+  nem se tratou o primeiro job como aprovado.
+- 49 testes Python locais, análise sintática dos 72 arquivos Java, `node --check` da fixture e
+  `git diff --check` aprovados. Parser/testes estruturais não substituem compilação ou playback.
+- As rodadas anteriores detectaram falhas reais e de fixture: permissão da extensão, sincronização
+  de metadados, limpeza de serviços em substituição, recursos preservados no replay e publicação
+  imutável de posição. O toque de replay também era interceptado pelo painel de abas aberto
+  intencionalmente pelo fechamento; o teste agora retorna à página com Back, sem alterar a UI.
+  A restauração da tarefa preserva a identidade do Intent monitorado pelo ActivityScenario.
+- Bluetooth físico, desconexão de fone, telefonia real, políticas agressivas de bateria e todos
+  os OEMs não foram verificados em hardware. MediaController/media keys/foco no emulador cobrem
+  o protocolo do SO, não demonstram todos esses cenários físicos. Não se declara aceitação
+  física universal, auditoria de heap prolongada ou sobrevivência a force-stop.
