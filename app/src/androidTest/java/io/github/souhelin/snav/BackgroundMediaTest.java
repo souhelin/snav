@@ -282,6 +282,11 @@ public class BackgroundMediaTest {
                 until(() -> reply.get().optInt("previous") == 1, "System previous-track did not reach Gecko");
             } finally { shell("input keyevent KEYCODE_WAKEUP"); shell("wm dismiss-keyguard"); }
             scenario.moveToState(Lifecycle.State.RESUMED);
+            // ActivityScenario resumes lifecycle callbacks but does not necessarily reorder the
+            // task/window above Launcher after STOP + keyguard. Restore real input focus as a user does.
+            shell("am start -W -n io.github.souhelin.snav/.MainActivity");
+            AtomicReference<Boolean> focused = new AtomicReference<>(false);
+            until(() -> { scenario.onActivity(a -> focused.set(a.hasWindowFocus())); return focused.get(); }, "Browser task did not regain real window focus");
             AudioManager audio = PrivateBrowsingTest.context().getSystemService(AudioManager.class);
             AudioFocusRequest competing = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
@@ -305,6 +310,7 @@ public class BackgroundMediaTest {
             controls.getTransportControls().seekTo(119800);
             until(() -> !playing(reply) && notification() == null, "Natural media end left a session/notification behind");
             until(() -> reply.get().optBoolean("playButtonReady"), "Replay button did not paint after natural end");
+            scenario.onActivity(a -> { View view = a.findViewById(R.id.geckoview); view.getLocationOnScreen(xy); xy[0] += view.getWidth()/2; xy[1] += view.getHeight()/2; });
             tap(xy);
             untilPlayback(reply);
             MediaController restarted = new MediaController(PrivateBrowsingTest.context(), notification().extras.getParcelable(Notification.EXTRA_MEDIA_SESSION));
