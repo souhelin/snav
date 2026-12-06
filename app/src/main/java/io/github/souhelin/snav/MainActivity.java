@@ -177,6 +177,13 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
     private boolean toolsOpenedFromBrowser;
     private final java.util.concurrent.ExecutorService faviconExecutor = java.util.concurrent.Executors.newFixedThreadPool(2);
     private final android.util.LruCache<String, Bitmap> faviconCache = new android.util.LruCache<>(24);
+    private final java.util.concurrent.ExecutorService thumbnailExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Handler thumbnailHandler = new Handler(Looper.getMainLooper());
+    private final Runnable thumbnailRequest = () -> captureActiveTabThumbnail(null);
+    private boolean thumbnailCapturePending;
+    private boolean thumbnailCaptureAgain;
+    private final java.util.IdentityHashMap<BrowserTab, TabCardViews> visibleTabCards = new java.util.IdentityHashMap<>();
+    private Runnable activeTabSearchRefresh;
     private final Set<String> faviconRequests = new HashSet<>();
     private final Set<String> faviconAttempted = new HashSet<>();
     private ExtensionManager extensionManager;
@@ -378,6 +385,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 		GeckoSession.SessionState state;
 		GeckoSession geckoSession;
 		Bitmap thumbnail;
+        long thumbnailRevision;
+        long capturedThumbnailRevision = -1;
 		boolean readerable;
         boolean desktopMode;
         boolean privateMode;
@@ -1456,6 +1465,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 	@Override
 	protected void onPause() {
         activityResumed = false;
+        thumbnailHandler.removeCallbacks(thumbnailRequest);
+        thumbnailCaptureAgain = false;
+        for (BrowserTab tab : browserTabs) tab.thumbnailRevision++;
         checkpointBrowserTabs();
         dismissWebContextMenu();
         SnavSnackbar.onPause(this);
@@ -1523,6 +1535,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         pendingPrivateUrl = null;
         closePrivateBrowsing();
         recentlyClosedTabs.clear();
+        thumbnailHandler.removeCallbacks(thumbnailRequest);
+        for (BrowserTab tab : browserTabs) releaseTabThumbnail(tab);
+        clearTabCardBindings();
+        activeTabSearchRefresh = null;
+        thumbnailExecutor.shutdown();
         checkpointBrowserTabs();
         tabCheckpointHandler.removeCallbacks(tabCheckpoint);
         if (tabStateStore != null) tabStateStore.close();
@@ -1558,6 +1575,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 		if (downloadExecutor != null) downloadExecutor.shutdown();
 		if (translationThread != null) translationThread.quitSafely();
         faviconExecutor.shutdownNow();
+        faviconCache.evictAll();
+        faviconRequests.clear();
+        faviconAttempted.clear();
         if (extensionManager != null) { extensionManager.close(); extensionManager = null; }
 		GeckoEngineController engineToClose = geckoEngine;
 		geckoEngine = null;
@@ -3174,12 +3194,16 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     @Override public void run() {
                         faviconRequests.remove(iconUrl);
                         faviconAttempted.add(iconUrl);
-                        if (isFinishing() || isDestroyed()) return;
+                        if (isFinishing() || isDestroyed()) { if (icon != null) icon.recycle(); return; }
                         if (icon != null) {
                             faviconCache.put(iconUrl, icon);
                             if (iconUrl.equals(image.getTag())) {
                                 image.setImageTintList(null);
                                 image.setImageBitmap(icon);
+                            }
+                            for (java.util.Map.Entry<BrowserTab, TabCardViews> entry : visibleTabCards.entrySet()) {
+                                entry.getValue().iconUrl = null;
+                                updateTabCard(entry.getKey(), entry.getValue());
                             }
                             refreshHomeShortcuts();
                         }
@@ -3432,7 +3456,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             }
             for (BrowserTab tab : removed) {
                 if (geckoEngine != null && tab.geckoSession != null) geckoEngine.closeTabSession(tab.geckoSession);
-                tab.geckoSession = null; tab.state = null; tab.thumbnail = null; tab.url = null; tab.title = null;
+                releaseTabThumbnail(tab);
+                tab.geckoSession = null; tab.state = null; tab.url = null; tab.title = null;
             }
             clearPrivateArtifacts();
             updateTabCounter(); persistBrowserTabs(); updateTopBar();
@@ -3544,10 +3569,6 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
     }
 
     private void captureActiveTabState() {
-        captureActiveTabState(null);
-    }
-
-    private void captureActiveTabState(Runnable onThumbnailCaptured) {
         if (geckoEngine == null || browserTabs.isEmpty()
             || activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()) return;
         geckoEngine.flushSessionState();
@@ -3558,41 +3579,94 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             if (state != null) active.state = new GeckoSession.SessionState(state);
             boolean sameUrl = currentUri.equals(active.url);
             active.url = currentUri;
-            if (currentPageTitle != null && !currentPageTitle.trim().isEmpty()) {
-                active.title = currentPageTitle;
-            } else if (!sameUrl || active.title == null || active.title.trim().isEmpty()
-                || "Nova aba".equals(active.title)) {
+            if (currentPageTitle != null && !currentPageTitle.trim().isEmpty()) active.title = currentPageTitle;
+            else if (!sameUrl || active.title == null || active.title.trim().isEmpty() || "Nova aba".equals(active.title))
                 active.title = domainForAddressBar(currentUri);
-            }
-            captureActiveTabThumbnail(onThumbnailCaptured);
+        }
+    }
+
+    private BrowserTab tabForSession(GeckoSession source) {
+        for (BrowserTab tab : browserTabs) if (tab.geckoSession == source) return tab;
+        return null;
+    }
+
+    private boolean validThumbnailSource(BrowserTab tab, GeckoSession source, String url, long revision) {
+        return !isFinishing() && !isDestroyed() && activityResumed && browserTabs.contains(tab)
+            && !tab.privateMode && tab.geckoSession == source && tab.thumbnailRevision == revision
+            && geckoEngine != null && geckoEngine.ownsSession(source) && geckoEngine.getSession() == source
+            && geckoView != null && geckoView.getSession() == source && !readerMode
+            && !geckoEngine.needsContentRecovery(source) && !geckoEngine.isPageLoading(source)
+            && java.util.Objects.equals(url, tab.url) && java.util.Objects.equals(url, geckoEngine.getCurrentUri(source));
+    }
+
+    private void scheduleTabThumbnail() {
+        thumbnailHandler.removeCallbacks(thumbnailRequest);
+        if (activityResumed) thumbnailHandler.postDelayed(thumbnailRequest, 150);
+    }
+
+    private void finishThumbnailCapture() {
+        thumbnailCapturePending = false;
+        if (thumbnailCaptureAgain) {
+            thumbnailCaptureAgain = false;
+            scheduleTabThumbnail(); // Coalesce an event that arrived in flight, never a polling loop.
         }
     }
 
     private void captureActiveTabThumbnail(final Runnable onUpdated) {
-        if (activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()) return;
+        if (thumbnailCapturePending) { thumbnailCaptureAgain = true; return; }
+        if (thumbnailExecutor.isShutdown() || geckoEngine == null
+            || activeBrowserTab < 0 || activeBrowserTab >= browserTabs.size()) return;
         final BrowserTab tab = browserTabs.get(activeBrowserTab);
-        if (tab.privateMode) { tab.thumbnail = null; return; }
-        if (!hasPageForActions() || readerMode || geckoView == null
-            || geckoView.getWidth() <= 0 || geckoView.getHeight() <= 0) {
-            if (tab.url == null || "about:blank".equals(tab.url)) tab.thumbnail = null;
-            return;
-        }
-        final String expectedUrl = geckoEngine.getCurrentUri();
-        if (expectedUrl == null) return;
+        final GeckoSession source = tab.geckoSession;
+        final String url = tab.url;
+        final long revision = tab.thumbnailRevision;
+        if (tab.privateMode || !isSecureOrigin(url) || !validThumbnailSource(tab, source, url, revision)
+            || !geckoView.isShown() || geckoView.getWidth() <= 0 || geckoView.getHeight() <= 0
+            || (tab.thumbnail != null && tab.capturedThumbnailRevision == revision)) return;
+        thumbnailCapturePending = true; // One native Bitmap/resize job at a time, even across rapid tab switches.
         try {
-            geckoView.capturePixels().accept(
-                raw -> runOnUiThread(() -> {
-                    if (raw == null || raw.isRecycled()) return;
-                    Bitmap compact = createTabThumbnail(raw);
-                    if (compact != raw) raw.recycle();
-                    if (isFinishing() || isDestroyed() || compact == null) return;
-                    if (expectedUrl.equals(tab.url)) {
-                        tab.thumbnail = compact;
-                        if (onUpdated != null) onUpdated.run();
-                    }
-                }),
-                error -> {});
-        } catch (RuntimeException ignored) {}
+            geckoView.capturePixels().accept(raw -> {
+                if (raw == null || raw.isRecycled()) { finishThumbnailCapture(); return; }
+                if (!validThumbnailSource(tab, source, url, revision)) {
+                    raw.recycle(); finishThumbnailCapture(); return;
+                }
+                try {
+                    thumbnailExecutor.execute(() -> {
+                        Bitmap result = null;
+                        try { result = createTabThumbnail(raw); }
+                        catch (RuntimeException | OutOfMemoryError ignored) { }
+                        finally { raw.recycle(); }
+                        final Bitmap compact = result;
+                        thumbnailHandler.post(() -> {
+                            if (compact == null) { finishThumbnailCapture(); return; }
+                            if (!validThumbnailSource(tab, source, url, revision)) { compact.recycle(); finishThumbnailCapture(); return; }
+                            // Published Bitmaps may be referenced by Android's RenderThread.
+                            // Detach/release old references; never recycle a still-drawn Bitmap.
+                            tab.thumbnail = compact;
+                            tab.capturedThumbnailRevision = revision;
+                            refreshTabCard(tab, false);
+                            if (onUpdated != null) onUpdated.run();
+                            finishThumbnailCapture();
+                        });
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException error) {
+                    raw.recycle(); finishThumbnailCapture();
+                }
+            }, error -> finishThumbnailCapture());
+        } catch (RuntimeException | OutOfMemoryError ignored) { finishThumbnailCapture(); }
+    }
+
+    private void releaseTabThumbnail(BrowserTab tab) {
+        tab.thumbnailRevision++;
+        tab.capturedThumbnailRevision = -1;
+        tab.thumbnail = null;
+        TabCardViews views = visibleTabCards.remove(tab);
+        if (views != null) { views.preview.setImageDrawable(null); views.bitmap = null; }
+    }
+
+    private void clearTabCardBindings() {
+        for (TabCardViews views : visibleTabCards.values()) { views.preview.setImageDrawable(null); views.bitmap = null; }
+        visibleTabCards.clear();
     }
 
     private static Bitmap createTabThumbnail(Bitmap raw) {
@@ -3777,7 +3851,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             if (geckoEngine != null && removed.geckoSession != null) geckoEngine.closeTabSession(removed.geckoSession);
             removed.geckoSession = null;
             removed.state = null;
-            removed.thumbnail = null;
+            releaseTabThumbnail(removed);
         }
         updateTabCounter();
         persistBrowserTabs();
@@ -3809,7 +3883,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             only.title = "Nova aba";
             only.url = null;
             only.state = null;
-            only.thumbnail = null;
+            releaseTabThumbnail(only);
             only.readerable = false;
             only.desktopMode = false;
             only.privateMode = false;
@@ -3828,7 +3902,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             boolean closingActive = index == activeBrowserTab;
             BrowserTab removed = browserTabs.remove(index);
             if (removed != null) {
-                removed.thumbnail = null;
+                releaseTabThumbnail(removed);
             }
             if (index < activeBrowserTab) {
                 activeBrowserTab--;
@@ -3867,7 +3941,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         for (BrowserTab tab : browserTabs) rememberClosedBrowserTab(tab);
         GeckoSession freshSession = geckoEngine == null ? null : geckoEngine.replaceActiveWithFreshSession();
         for (BrowserTab tab : browserTabs) {
-            tab.thumbnail = null;
+            releaseTabThumbnail(tab);
             if (tab.geckoSession != null && tab.geckoSession != freshSession && geckoEngine != null) {
                 geckoEngine.closeTabSession(tab.geckoSession);
             }
@@ -5013,10 +5087,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             activeBrowserTab = 0;
         }
 
-        final Runnable[] renderHolder = new Runnable[1];
-        captureActiveTabState(() -> {
-            if (renderHolder[0] != null) renderHolder[0].run();
-        });
+        captureActiveTabState();
+        captureActiveTabThumbnail(null);
 
         final int surfaceColor = themeColor(com.google.android.material.R.attr.colorSurface, R.color.snav_surface);
         final int surfaceVariantColor = themeColor(com.google.android.material.R.attr.colorSurfaceVariant, R.color.snav_outline);
@@ -5275,6 +5347,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
             String rawQuery = searchInput.getText() == null ? "" : searchInput.getText().toString();
             clearSearchButton.setVisibility(searchMode[0] && rawQuery.length() > 0 ? View.VISIBLE : View.GONE);
 
+            clearTabCardBindings();
             gridContainer.removeAllViews();
 
             if (searchMode[0]) {
@@ -5321,7 +5394,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     });
             }
         };
-        renderHolder[0] = renderTabs;
+
 
         final Runnable enterSearchMode = () -> {
             overflowOverlay.setVisibility(View.GONE);
@@ -5442,6 +5515,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
 
         final Runnable refreshCallback = renderTabs;
         activeTabsRefreshCallback = refreshCallback;
+        activeTabSearchRefresh = () -> { if (searchMode[0]) renderTabs.run(); };
 
         sheet.setBackHandler(() -> {
             if (overflowOverlay.getVisibility() == View.VISIBLE) {
@@ -5457,6 +5531,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         sheet.setOnDismissListener(dialog -> {
             if (activeTabsRefreshCallback == refreshCallback) {
                 activeTabsRefreshCallback = null;
+                activeTabSearchRefresh = null;
+                clearTabCardBindings();
             }
             hideKeyboard.run();
         });
@@ -5622,6 +5698,54 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         });
     }
 
+    /** Bindings exist only while this panel is visible; progress never rebuilds the grid. */
+    private static final class TabCardViews {
+        MaterialCardView card;
+        ImageView favicon, preview;
+        TextView title, domain, imageDomain;
+        ImageButton close;
+        View placeholder;
+        com.google.android.material.progressindicator.CircularProgressIndicator loading;
+        String iconUrl;
+        Bitmap bitmap;
+        int iconColor, primaryColor;
+    }
+
+    private void refreshTabCard(BrowserTab tab, boolean metadataChanged) {
+        TabCardViews views = visibleTabCards.get(tab);
+        if (views != null) updateTabCard(tab, views);
+        if (metadataChanged && activeTabSearchRefresh != null) activeTabSearchRefresh.run();
+    }
+
+    private void updateTabCard(BrowserTab tab, TabCardViews views) {
+        boolean loading = geckoEngine != null && geckoEngine.isPageLoading(tab.geckoSession);
+        boolean active = !browserTabs.isEmpty() && browserTabs.get(activeBrowserTab) == tab;
+        boolean blank = tab.url == null || tab.url.isEmpty() || "about:blank".equals(tab.url);
+        String title = (tab.privateMode ? "Anônima · " : "") + tabDisplayTitle(tab);
+        String domain = tabDisplaySubtitle(tab);
+        views.title.setText(title);
+        views.domain.setText(domain);
+        views.imageDomain.setText(domain);
+        views.close.setContentDescription("Fechar " + title);
+        views.card.setContentDescription((active ? "Aba atual, " : "Aba, ") + title + ", " + domain);
+        androidx.core.view.ViewCompat.setStateDescription(views.card, loading ? "Carregando" : null);
+        views.loading.setVisibility(loading ? View.VISIBLE : View.GONE);
+        views.favicon.setVisibility(loading ? View.INVISIBLE : View.VISIBLE);
+        if (loading) views.loading.setProgressCompat(geckoEngine.getLoadProgress(tab.geckoSession), false);
+        String iconUrl = tab.privateMode ? "private" : tab.url == null ? "" : tab.url;
+        if (!iconUrl.equals(views.iconUrl)) {
+            views.iconUrl = iconUrl;
+            views.favicon.setImageResource(tab.privateMode ? R.drawable.ms_domino_mask : blank ? R.drawable.ms_tab : R.drawable.ms_language);
+            views.favicon.setImageTintList(ColorStateList.valueOf(blank && active ? views.primaryColor : views.iconColor));
+            if (!tab.privateMode && !blank) bindFavicon(views.favicon, tab.url);
+        }
+        Bitmap bitmap = !tab.privateMode && !blank && tab.thumbnail != null && !tab.thumbnail.isRecycled() ? tab.thumbnail : null;
+        if (views.bitmap != bitmap) { views.preview.setImageBitmap(bitmap); views.bitmap = bitmap; }
+        views.preview.setVisibility(bitmap == null ? View.GONE : View.VISIBLE);
+        views.imageDomain.setVisibility(bitmap == null ? View.GONE : View.VISIBLE);
+        views.placeholder.setVisibility(bitmap == null ? View.VISIBLE : View.GONE);
+    }
+
     private MaterialCardView createTabCardView(final int tabIndex, int cardSurfaceColor,
         int activeCardSurfaceColor, int previewSurfaceColor, int primaryColor,
         int inactiveStrokeColor, int onSurfaceColor, int onSurfaceVariantColor,
@@ -5669,9 +5793,19 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         } else {
             favicon.setImageResource(R.drawable.ms_language);
             favicon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
-            bindFavicon(favicon, tab.url);
         }
-        header.addView(favicon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        FrameLayout iconSlot = new FrameLayout(this);
+        iconSlot.addView(favicon, new FrameLayout.LayoutParams(-1, -1));
+        com.google.android.material.progressindicator.CircularProgressIndicator loading =
+            new com.google.android.material.progressindicator.CircularProgressIndicator(this);
+        loading.setIndicatorSize(dp(18));
+        loading.setTrackThickness(dp(2));
+        loading.setIndicatorInset(0);
+        loading.setIndeterminate(false);
+        loading.setMax(100);
+        loading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        iconSlot.addView(loading, new FrameLayout.LayoutParams(-1, -1));
+        header.addView(iconSlot, new LinearLayout.LayoutParams(dp(18), dp(18)));
 
         TextView titleView = new TextView(this);
         titleView.setText(displayTitle);
@@ -5709,36 +5843,46 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
         previewFrame.setFocusable(false);
         previewFrame.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 
-        if (tab.thumbnail != null && !tab.thumbnail.isRecycled() && !isBlankTab) {
-            ImageView previewImg = new ImageView(this);
-            previewImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            previewImg.setImageBitmap(tab.thumbnail);
-            previewFrame.addView(previewImg, new FrameLayout.LayoutParams(-1, -1));
-        } else {
-            LinearLayout placeholder = new LinearLayout(this);
-            placeholder.setOrientation(LinearLayout.VERTICAL);
-            placeholder.setGravity(Gravity.CENTER);
-            placeholder.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout placeholder = new LinearLayout(this);
+        placeholder.setOrientation(LinearLayout.VERTICAL);
+        placeholder.setGravity(Gravity.CENTER);
+        placeholder.setPadding(dp(12), dp(12), dp(12), dp(12));
+        ImageView previewIcon = new ImageView(this);
+        previewIcon.setImageResource(tab.privateMode ? R.drawable.ms_domino_mask : isBlankTab ? R.drawable.ms_tab : R.drawable.ms_language);
+        previewIcon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
+        previewIcon.setAlpha(0.72f);
+        placeholder.addView(previewIcon, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView domainLabel = new TextView(this);
+        domainLabel.setText(displaySubtitle);
+        domainLabel.setTextSize(12);
+        domainLabel.setTextColor(onSurfaceVariantColor);
+        domainLabel.setGravity(Gravity.CENTER);
+        domainLabel.setMaxLines(1);
+        domainLabel.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams domainParams = new LinearLayout.LayoutParams(-1, -2);
+        domainParams.topMargin = dp(8);
+        placeholder.addView(domainLabel, domainParams);
+        previewFrame.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
 
-            ImageView previewIcon = new ImageView(this);
-            previewIcon.setImageResource(tab.privateMode ? R.drawable.ms_domino_mask : isBlankTab ? R.drawable.ms_tab : R.drawable.ms_language);
-            previewIcon.setImageTintList(ColorStateList.valueOf(onSurfaceVariantColor));
-            previewIcon.setAlpha(0.72f);
-            placeholder.addView(previewIcon, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        ImageView previewImg = new ImageView(this);
+        previewImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        previewFrame.addView(previewImg, new FrameLayout.LayoutParams(-1, -1));
+        TextView imageDomain = new TextView(this);
+        imageDomain.setTextSize(12);
+        imageDomain.setTextColor(onSurfaceVariantColor);
+        imageDomain.setBackgroundColor(previewSurfaceColor);
+        imageDomain.setPadding(dp(8), dp(4), dp(8), dp(4));
+        imageDomain.setMaxLines(1);
+        imageDomain.setEllipsize(TextUtils.TruncateAt.END);
+        previewFrame.addView(imageDomain, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
-            TextView domainLabel = new TextView(this);
-            domainLabel.setText(displaySubtitle);
-            domainLabel.setTextSize(12);
-            domainLabel.setTextColor(onSurfaceVariantColor);
-            domainLabel.setGravity(Gravity.CENTER);
-            domainLabel.setMaxLines(1);
-            domainLabel.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams domainParams = new LinearLayout.LayoutParams(-1, -2);
-            domainParams.topMargin = dp(8);
-            placeholder.addView(domainLabel, domainParams);
-
-            previewFrame.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
-        }
+        TabCardViews binding = new TabCardViews();
+        binding.card = card; binding.favicon = favicon; binding.loading = loading;
+        binding.title = titleView; binding.domain = domainLabel; binding.imageDomain = imageDomain;
+        binding.close = closeBtn; binding.preview = previewImg; binding.placeholder = placeholder;
+        binding.iconColor = onSurfaceVariantColor; binding.primaryColor = primaryColor;
+        visibleTabCards.put(tab, binding);
+        updateTabCard(tab, binding);
 
         LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, dp(138));
         previewParams.setMargins(dp(4), 0, dp(4), dp(4));
@@ -8272,7 +8416,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     currentPageReaderable = false;
                     currentPageTitle = null;
                     for (BrowserTab tab : browserTabs) {
-                        tab.thumbnail = null;
+                        releaseTabThumbnail(tab);
                         tab.geckoSession = null;
                     }
                     browserTabs.clear();
@@ -8688,7 +8832,21 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                         }
                     }
                 }
+                @Override public void onTabLoadChanged(GeckoSession source) {
+                    BrowserTab tab = tabForSession(source);
+                    if (tab != null) refreshTabCard(tab, false);
+                }
+                @Override public void onTabPainted(GeckoSession source) {
+                    BrowserTab tab = tabForSession(source);
+                    if (tab != null) {
+                        tab.thumbnailRevision++;
+                        if (source == geckoEngine.getSession()) scheduleTabThumbnail();
+                    }
+                }
                 @Override public void onDocumentStarted(GeckoSession source, String uri) {
+                    BrowserTab previewTab = tabForSession(source);
+                    if (previewTab != null) previewTab.thumbnailRevision++;
+
                     if (!"about:blank".equals(uri)) for (BrowserTab tab : browserTabs)
                         if (tab.geckoSession == source) { tab.restorePending = false; tab.needsRestore = false; }
                     if (geckoEngine != null && source == geckoEngine.getSession()) dismissWebContextMenu();
@@ -8721,6 +8879,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     updateTopBar();
                     if (success && hasUsablePage()) {
                         scheduleReaderabilityCheck();
+                        BrowserTab tab = tabForSession(geckoEngine.getSession());
+                        if (tab != null) tab.thumbnailRevision++;
+                        scheduleTabThumbnail();
                     }
                     // A stop can belong to an interrupted load; it must not decide
                     // whether the current tab is empty or replace its content.
@@ -8773,7 +8934,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     }
                     updateAddressBarDisplay(uri);
                     updateTopBar();
-                    if (!browserTabs.isEmpty()) { browserTabs.get(activeBrowserTab).url = uri; persistBrowserTabs(); }
+                    if (!browserTabs.isEmpty()) {
+                        BrowserTab tab = browserTabs.get(activeBrowserTab);
+                        tab.url = uri; persistBrowserTabs(); refreshTabCard(tab, true);
+                    }
                     if (!isPrivateTab() && browserLibraryStore != null && uri != null && uri.startsWith("https://")) {
                         currentPageTitle = null;
                         browserLibraryStore.addVisit(null, uri);
@@ -8783,7 +8947,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                 @Override public void onTitleChanged(String title) {
                     if (!browserTabs.isEmpty() && browserTabs.get(activeBrowserTab).restorePending) return;
                     currentPageTitle = title;
-                    if (!browserTabs.isEmpty()) { browserTabs.get(activeBrowserTab).title = title; persistBrowserTabs(); }
+                    if (!browserTabs.isEmpty()) {
+                        BrowserTab tab = browserTabs.get(activeBrowserTab);
+                        tab.title = title; persistBrowserTabs(); refreshTabCard(tab, true);
+                    }
                     String activeUri = geckoEngine == null ? null : geckoEngine.getCurrentUri();
                     if (!isPrivateTab() && browserLibraryStore != null && activeUri != null && activeUri.startsWith("https://")) {
                         browserLibraryStore.addVisit(title, activeUri);
@@ -8813,15 +8980,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                             if (state != null) {
                                 tab.state = new GeckoSession.SessionState(state);
                             }
+                            refreshTabCard(tab, changed);
                             break;
                         }
                     }
-                    if (changed) {
-                        persistBrowserTabs();
-                        if (activeTabsRefreshCallback != null) {
-                            activeTabsRefreshCallback.run();
-                        }
-                    }
+                    if (changed) persistBrowserTabs();
                 }
                 @Override public void onInsecureNavigationBlocked(String uri, String source) {
                     showInsecureConnectionDialog(uri);
@@ -8885,6 +9048,8 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity imple
                     showContentRecovery();
                 }
                 @Override public void onScrollChanged(int scrollY) {
+                    BrowserTab tab = geckoEngine == null ? null : tabForSession(geckoEngine.getSession());
+                    if (tab != null && geckoScrollY != Math.max(0, scrollY)) tab.thumbnailRevision++;
                     geckoScrollY = Math.max(0, scrollY);
                     if (activityResumed && tela2.getVisibility() == View.VISIBLE
                         && activePanel == null && !isInBrowserFullScreenOrPip() && !pageLoading)

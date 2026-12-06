@@ -34,6 +34,8 @@ public final class GeckoEngineController {
         default void onDocumentStarted(GeckoSession session, String uri) {}
         default void onSessionStateChanged(GeckoSession session, GeckoSession.SessionState state) {}
         default void onPageStarted(String uri) {}
+        default void onTabLoadChanged(GeckoSession session) {}
+        default void onTabPainted(GeckoSession session) {}
         default void onPageStopped(boolean success) {}
         default void onPageLoadError(String uri) {}
         default void onProgressChanged(int progress) {}
@@ -290,6 +292,11 @@ public final class GeckoEngineController {
         });
 
         targetSession.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override public void onFirstContentfulPaint(GeckoSession currentSession) {
+                if (!closed && sessions.containsKey(currentSession) && !needsContentRecovery(currentSession)
+                    && listener != null) listener.onTabPainted(currentSession);
+            }
+
             @Override
             public void onTitleChange(GeckoSession currentSession, String title) {
                 TabSessionState state = sessions.get(currentSession);
@@ -363,6 +370,7 @@ public final class GeckoEngineController {
                     Listener callback = GeckoEngineController.this.listener;
                     if (callback != null) callback.onPageStarted(uri);
                 }
+                notifyTabLoadChanged(currentSession);
             }
 
             @Override
@@ -377,6 +385,7 @@ public final class GeckoEngineController {
                 } else {
                     notifyBackgroundTab(currentSession, state);
                 }
+                notifyTabLoadChanged(currentSession);
             }
 
             @Override
@@ -388,6 +397,7 @@ public final class GeckoEngineController {
                     Listener callback = GeckoEngineController.this.listener;
                     if (callback != null) callback.onProgressChanged(progress);
                 }
+                notifyTabLoadChanged(currentSession);
             }
 
             @Override
@@ -459,6 +469,7 @@ public final class GeckoEngineController {
             @Override
             public GeckoResult<String> onLoadError(GeckoSession currentSession, String uri, WebRequestError error) {
                 TabSessionState state = sessions.get(currentSession);
+                if (closed || state == null) return null;
                 String targetLoadingUri = state != null ? state.loadingUri : loadingUri;
                 if (state != null) {
                     state.pageLoading = false;
@@ -470,6 +481,7 @@ public final class GeckoEngineController {
                         callback.onPageLoadError(uri);
                     }
                 }
+                notifyTabLoadChanged(currentSession);
                 // Never bypass TLS errors or load an insecure error page.
                 return null;
             }
@@ -541,6 +553,10 @@ public final class GeckoEngineController {
         });
     }
 
+    private void notifyTabLoadChanged(GeckoSession source) {
+        if (!closed && sessions.containsKey(source) && listener != null) listener.onTabLoadChanged(source);
+    }
+
     private void contentProcessLost(GeckoSession target) {
         TabSessionState state = sessions.get(target);
         if (closed || state == null || state.contentLost) return;
@@ -568,6 +584,7 @@ public final class GeckoEngineController {
                 callback.onContentProcessCrashed();
             }
         } else notifyBackgroundTab(target, state);
+        notifyTabLoadChanged(target);
     }
 
     public String getRecoveryUri() {
@@ -766,6 +783,10 @@ public final class GeckoEngineController {
         TabSessionState state = sessions.get(targetSession);
         return state != null && state.pageLoading;
     }
+    public int getLoadProgress(GeckoSession targetSession) {
+        TabSessionState state = sessions.get(targetSession);
+        return state == null ? 0 : Math.max(0, Math.min(100, state.progress));
+    }
     public int getScrollY(GeckoSession targetSession) {
         TabSessionState state = sessions.get(targetSession);
         return state == null ? 0 : state.scrollY;
@@ -945,8 +966,9 @@ public final class GeckoEngineController {
     public void stop() {
         ensureOpen();
         TabSessionState state = sessions.get(session);
-        if (state != null) state.awaitingInitialLocation = false;
+        if (state != null) { state.awaitingInitialLocation = false; state.pageLoading = false; }
         if (session.isOpen()) session.stop();
+        notifyTabLoadChanged(session);
     }
     public void goBack() { ensureOpen(); if (canGoBack) session.goBack(); }
     public void goForward() { ensureOpen(); if (canGoForward) session.goForward(); }
