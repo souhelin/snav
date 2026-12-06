@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "Snav tracking protection test fixture",
+  "version": "1.0",
+  "browser_specific_settings": {"gecko": {"id": "tracking-protection-fixture@snav.test"}},
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "https://example.com/*", "https://example.org/*", "https://example.net/*"],
+  "content_scripts": [{"matches": ["https://example.com/*", "https://example.org/*", "https://example.net/*"], "all_frames": true, "js": ["probe.js"], "run_at": "document_end"}]
+}

@@ -281,6 +281,23 @@
                             android:fontFamily="sans" />
                     </LinearLayout>
 
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/private_browsing_notice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="24dp"
+                        android:padding="16dp"
+                        android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        android:text="Navegação anônima
+
+Você está em uma sessão privada. O histórico e os dados de sites desta sessão não serão salvos ao encerrá-la. Abas normais permanecem separadas.
+
+Arquivos baixados, favoritos salvos e conteúdo copiado ou compartilhado por você podem permanecer fora da sessão. Os sites, sua rede e seu provedor ainda podem identificar sua atividade.
+
+Para encerrar todas as abas anônimas, toque na notificação do Android. Sair completamente do Snav também encerra a sessão."
+                        android:visibility="gone" />
+
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/home_shortcuts_card"
                         android:layout_width="match_parent"
@@ -312,13 +329,13 @@
                         android:minHeight="48dp"
                         android:paddingStart="16dp"
                         android:paddingEnd="16dp"
-                        android:text="Proteção contra rastreamento ativa"
+                        android:text="Proteção contra rastreamento"
                         android:textAllCaps="false"
                         android:textColor="?attr/colorOnSurface"
                         android:textSize="13sp"
                         app:backgroundTint="?attr/colorSurface"
                         app:cornerRadius="24dp"
-                        app:icon="@drawable/ms_tune"
+                        app:icon="@drawable/ms_privacy_tip"
                         app:iconGravity="textStart"
                         app:iconPadding="8dp"
                         app:iconSize="18dp"
@@ -381,6 +398,16 @@
                         android:layout_height="match_parent"
                         android:background="?attr/colorSurface" />
 
+                    <View
+                        android:id="@+id/page_dimming_overlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="#80000000"
+                        android:importantForAccessibility="no"
+                        android:clickable="false"
+                        android:focusable="false"
+                        android:visibility="gone" />
+
                     <LinearLayout
                         android:id="@+id/vazio"
                         android:layout_width="match_parent"
@@ -413,22 +440,42 @@
                             android:textSize="14sp" />
                     </LinearLayout>
 
+                    <androidx.coordinatorlayout.widget.CoordinatorLayout
+                        android:id="@+id/translation_offer_host"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|center_horizontal"
+                        android:visibility="gone" />
                 </FrameLayout>
             </LinearLayout>
         </LinearLayout>
 
         <!-- Browser tools -->
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/tela3"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:background="?android:attr/colorBackground">
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical">
+            <com.google.android.material.appbar.MaterialToolbar
+                android:id="@+id/settings_toolbar"
+                style="@style/Widget.Material3.Toolbar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
+                app:title="Configurações"
+                app:navigationIcon="@drawable/ms_arrow_back"
+                app:navigationContentDescription="Voltar" />
             <ScrollView
                 android:id="@+id/vscroll1"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
                 android:fillViewport="true"
                 android:scrollbars="none">
 
@@ -437,36 +484,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingStart="20dp"
-                    android:paddingEnd="20dp"
-                    android:paddingTop="20dp"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="0dp"
+                    android:paddingTop="8dp"
                     android:paddingBottom="24dp">
-
-                    <LinearLayout
-                        android:id="@+id/linear_tela3_base"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:paddingBottom="18dp">
-
-                        <ImageButton
-                            android:id="@+id/button_tools_back"
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
-                            android:background="?android:attr/selectableItemBackgroundBorderless"
-                            android:contentDescription="Voltar"
-                            android:padding="12dp"
-                            android:src="@drawable/ms_arrow_back"
-                            app:tint="?attr/colorOnSurface" />
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="center_vertical"
-                            android:text="Ferramentas"
-                            android:textColor="?attr/colorOnSurface"
-                            android:textSize="24sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -568,7 +589,12 @@
                         android:minHeight="56dp"
                         android:gravity="start|center_vertical"
                         android:text="Definir navegador padrão"
-                        android:textColor="?attr/colorOnSurface" />
+                        android:textColor="?attr/colorOnSurface"
+                        app:icon="@drawable/ms_web"
+                        app:iconSize="24dp"
+                        app:iconPadding="16dp"
+                        app:iconGravity="start"
+                        app:iconTint="?attr/colorOnSurfaceVariant" />
                     <TextView
                         android:id="@+id/default_browser_status"
                         android:layout_width="match_parent"
@@ -592,10 +618,46 @@
                         android:layout_height="56dp"
                         android:gravity="start|center_vertical"
                         android:text="Extensões"
-                        android:textColor="?attr/colorOnSurface" />
+                        android:textColor="?attr/colorOnSurface"
+                        app:icon="@drawable/ms_extension"
+                        app:iconSize="24dp"
+                        app:iconPadding="16dp"
+                        app:iconGravity="start"
+                        app:iconTint="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
             </ScrollView>
-        </LinearLayout>
+            <com.google.android.material.search.SearchBar
+                android:id="@+id/settings_search_bar"
+                style="@style/Widget.Material3.SearchBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="12dp"
+                android:hint="Pesquisar configurações"
+                android:contentDescription="Pesquisar configurações"
+                app:navigationIcon="@drawable/ms_search" />
+            </LinearLayout>
+            <com.google.android.material.search.SearchView
+                android:id="@+id/settings_search_view"
+                android:theme="@style/SnavSettingsSearchOverlay"
+                app:backgroundTint="?attr/colorSurface"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:hint="Pesquisar configurações">
+                <ScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:fillViewport="true">
+                    <LinearLayout
+                        android:id="@+id/settings_search_results"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp" />
+                </ScrollView>
+            </com.google.android.material.search.SearchView>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- Dedicated MD3 Search Screen -->
@@ -652,7 +714,7 @@
                     <ImageView
                         android:layout_width="18dp"
                         android:layout_height="18dp"
-                        android:src="@drawable/ic_snav_search"
+                        android:src="@null"
                         android:tint="?attr/colorOnSurfaceVariant"
                         android:importantForAccessibility="no" />
 
@@ -693,7 +755,7 @@
                         android:background="?android:attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
                         android:focusable="true"
-                        android:src="@drawable/ms_arrow_forward"
+                        android:src="@drawable/ms_search"
                         android:contentDescription="Pesquisar"
                         android:tint="?attr/colorPrimary" />
                 </LinearLayout>

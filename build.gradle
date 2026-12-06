@@ -6,7 +6,6 @@ buildscript {
     }
     dependencies {
         classpath 'com.android.tools.build:gradle:9.1.1'
-        classpath 'com.google.gms:google-services:4.4.3'
         classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21'
         classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.21'
         // NOTE: Do not place application dependencies here.
@@ -17,8 +16,13 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        maven {
-            url 'https://maven.mozilla.org/maven2/'
+        // GeckoView is published by Mozilla, not Maven Central. Do not probe
+        // other repositories (which may reject/rate-limit this missing group).
+        exclusiveContent {
+            forRepository {
+                maven { url 'https://maven.mozilla.org/maven2/' }
+            }
+            filter { includeGroup('org.mozilla.geckoview') }
         }
     }
 }
