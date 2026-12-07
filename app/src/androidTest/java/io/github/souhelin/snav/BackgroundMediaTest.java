@@ -93,6 +93,16 @@ public class BackgroundMediaTest {
         main(() -> owner.set(bridge().owner() == null ? "none" : "playing=" + bridge().owner().playing + ", features=" + bridge().owner().features));
         fail("Native playback/notification missing; fixture=" + reply.get() + "; bridge=" + owner.get() + "; notification=" + (notification() != null));
     }
+    private static void untilMedia(BooleanSupplier condition, AtomicReference<JSONObject> reply, String message) {
+        try { until(condition, message); }
+        catch (AssertionError failure) {
+            AtomicReference<String> owner = new AtomicReference<>();
+            main(() -> owner.set(bridge().owner() == null ? "none" : "playing=" + bridge().owner().playing
+                + ", interrupted=" + bridge().owner().interrupted + ", features=" + bridge().owner().features));
+            throw new AssertionError(message + "; fixture=" + reply.get() + "; bridge=" + owner.get()
+                + "; notification=" + (notification() != null), failure);
+        }
+    }
     private static Notification notification() {
         for (StatusBarNotification n : PrivateBrowsingTest.context().getSystemService(NotificationManager.class).getActiveNotifications())
             if (n.getId() == BrowserMediaService.NOTIFICATION_ID) return n.getNotification();
@@ -327,8 +337,16 @@ public class BackgroundMediaTest {
             SystemClock.sleep(800); assertFalse("Permanent focus loss must not auto-resume", playing(reply));
             controls.getTransportControls().play();
             until(() -> playing(reply), "User play after permanent focus loss failed");
-            controls.getTransportControls().seekTo(119800);
-            until(() -> !playing(reply) && notification() == null, "Natural media end left a session/notification behind");
+            int seeksBeforeEnd = reply.get().optInt("seeks");
+            // Leave a real playable tail, rather than racing a 200 ms end against the
+            // asynchronous native seek/play and OS-session updates on slower API 26 devices.
+            controls.getTransportControls().seekTo(118000);
+            untilMedia(() -> reply.get().optInt("seeks") > seeksBeforeEnd
+                && Math.abs(reply.get().optDouble("lastSeek") - 118) < .01,
+                reply, "System end-of-track seek did not reach the page");
+            untilMedia(() -> reply.get().optInt("ended") > 0, reply, "Native source did not reach its natural end");
+            untilMedia(() -> !playing(reply) && notification() == null, reply,
+                "Natural media end left a session/notification behind");
             until(() -> reply.get().optBoolean("playButtonReady"), "Replay button did not paint after natural end");
             scenario.onActivity(a -> { View view = a.findViewById(R.id.geckoview); view.getLocationOnScreen(xy); xy[0] += view.getWidth()/2; xy[1] += view.getHeight()/2; });
             tap(xy);

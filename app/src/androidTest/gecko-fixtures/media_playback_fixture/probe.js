@@ -31,7 +31,7 @@ if (['#snav-media-fixture', '#snav-media-fixture-video'].includes(location.hash)
   for (let i = 0; i < samples; i++) view.setInt16(44 + i * 2, Math.sin(i * 440 * Math.PI * 2 / sampleRate) * 2000, true);
   audio.src = videoSource || URL.createObjectURL(new Blob([wav], {type: 'audio/wav'}));
   audio.controls = true; document.body.append(audio);
-  let track = 1, next = 0, previous = 0, clicked = 0, playError = '', playButtonReady = false;
+  let track = 1, next = 0, previous = 0, clicked = 0, seeks = 0, ended = 0, lastSeek = 0, playError = '', playButtonReady = false;
   const metadata = () => {
     navigator.mediaSession.metadata = new MediaMetadata({ title: `Snav test track ${track}`, artist: 'Fixture artist',
       artwork: [{src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGNQSEigKWIYtWDUglELRi0YtWDUglELRi0YtWDUglELhooFAEpogC5nJ0scAAAAAElFTkSuQmCC', sizes:'32x32', type:'image/png'}] });
@@ -42,7 +42,7 @@ if (['#snav-media-fixture', '#snav-media-fixture-video'].includes(location.hash)
   navigator.mediaSession.setActionHandler('stop', () => { audio.pause(); audio.currentTime = 0; });
   navigator.mediaSession.setActionHandler('nexttrack', () => { next++; track++; metadata(); });
   navigator.mediaSession.setActionHandler('previoustrack', () => { previous++; track--; metadata(); });
-  navigator.mediaSession.setActionHandler('seekto', event => { audio.currentTime = event.seekTime; });
+  navigator.mediaSession.setActionHandler('seekto', event => { seeks++; lastSeek = event.seekTime; audio.currentTime = event.seekTime; });
   navigator.mediaSession.setActionHandler('seekforward', () => { audio.currentTime += 10; });
   navigator.mediaSession.setActionHandler('seekbackward', () => { audio.currentTime = Math.max(0, audio.currentTime - 10); });
   const start = document.createElement('button'); start.textContent = 'Play test media';
@@ -54,13 +54,13 @@ if (['#snav-media-fixture', '#snav-media-fixture-video'].includes(location.hash)
     requestAnimationFrame(() => requestAnimationFrame(() => { playButtonReady = true; }));
   };
   showButton();
-  audio.onended = showButton;
+  audio.onended = () => { ended++; showButton(); };
   setInterval(() => {
     if (Number.isFinite(audio.duration)) navigator.mediaSession.setPositionState({ duration: audio.duration,
       position: audio.currentTime, playbackRate: audio.playbackRate });
     report( { ready:true, time:audio.currentTime, paused:audio.paused,
       videoWidth:audio.videoWidth || 0, videoHeight:audio.videoHeight || 0,
-      next, previous, clicked, playError, playButtonReady, readyState:audio.readyState, mediaError:audio.error ? audio.error.code : null, duration:audio.duration }).catch(() => {});
+      next, previous, clicked, seeks, lastSeek, ended, playError, playButtonReady, readyState:audio.readyState, mediaError:audio.error ? audio.error.code : null, duration:audio.duration }).catch(() => {});
   }, 250);
  } catch (error) {
    report( {error:String(error)}).catch(() => {});
