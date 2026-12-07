@@ -1,6 +1,8 @@
 package io.github.souhelin.snav;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -164,6 +166,87 @@ public class ExtensionGeckoIntegrationTest {
             assertInstallError(expected, WebExtension.InstallException.ErrorCodes.ERROR_SIGNEDSTATE_REQUIRED);
             assertNull(findFixture(UNSIGNED_ID));
         }
+    }
+
+    @Test public void installedExtensionUsesItsOwnUntintedIcon() throws Exception {
+        decide(true);
+        WebExtension installed = await(() -> controller.install(Uri.fromFile(signed).toString(),
+            WebExtensionController.INSTALLATION_METHOD_FROM_FILE));
+        assertNotNull(installed.metaData.icon);
+        AtomicReference<MainActivity.BrowserPanel> panel = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            try {
+                java.lang.reflect.Field field = MainActivity.class.getDeclaredField("extensionManager");
+                field.setAccessible(true);
+                panel.set(((ExtensionManager) field.get(activity)).show());
+                assertNotNull(panel.get());
+            } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+        });
+        java.util.concurrent.atomic.AtomicBoolean loaded = new java.util.concurrent.atomic.AtomicBoolean();
+        long deadline = android.os.SystemClock.uptimeMillis() + 20000;
+        do {
+            INSTRUMENTATION.runOnMainSync(() -> {
+                android.view.View label = findText(panel.get().frame, installed.metaData.name);
+                if (label == null) return;
+                android.view.ViewGroup row = (android.view.ViewGroup) label.getParent().getParent();
+                android.view.View leading = row.getChildAt(0);
+                if (!(leading instanceof android.widget.ImageView)) return;
+                android.widget.ImageView image = (android.widget.ImageView) leading;
+                loaded.set(image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable
+                    && image.getImageTintList() == null);
+            });
+            if (loaded.get()) break;
+            android.os.SystemClock.sleep(100);
+        } while (android.os.SystemClock.uptimeMillis() < deadline);
+        assertTrue("O ícone da extensão deve carregar sem a tintura do símbolo genérico", loaded.get());
+    }
+
+    @Test public void extensionPopupOwnsChoiceDelegateAndClosesPendingChoiceWithItsSession() throws Exception {
+        decide(true);
+        WebExtension installed = await(() -> controller.install(Uri.fromFile(signed).toString(),
+            WebExtensionController.INSTALLATION_METHOD_FROM_FILE));
+        AtomicReference<ExtensionManager> manager = new AtomicReference<>();
+        scenario.onActivity(activity -> manager.set((ExtensionManager) SitePermissionsTest.field(activity, "extensionManager")));
+        org.mozilla.geckoview.GeckoSession popup = await(() -> manager.get().onOpenPopup(installed, null));
+        assertNotNull(popup);
+        scenario.onActivity(activity -> {
+            assertTrue(popup.getPromptDelegate() instanceof GeckoPromptController);
+            GeckoPromptController prompts = (GeckoPromptController) popup.getPromptDelegate();
+            assertSame(prompts, SitePermissionsTest.field(manager.get(), "popupPrompts"));
+            ChoicePromptTest.Prompt choice = new ChoicePromptTest.Prompt(
+                org.mozilla.geckoview.GeckoSession.PromptDelegate.ChoicePrompt.Type.SINGLE,
+                ChoicePromptTest.choice("a", true, false, false), ChoicePromptTest.choice("b", false, false, false));
+            popup.getPromptDelegate().onChoicePrompt(popup, choice);
+            androidx.appcompat.app.AlertDialog dialog = ChoicePromptTest.dialog(prompts);
+            assertTrue(dialog.isShowing());
+            ChoicePromptTest.click(ChoicePromptTest.list(dialog), 1);
+            assertArrayEquals(new String[] {"b"}, choice.confirmed);
+            ChoicePromptTest.Prompt pending = new ChoicePromptTest.Prompt(
+                org.mozilla.geckoview.GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE,
+                ChoicePromptTest.choice("a", true, false, false));
+            popup.getPromptDelegate().onChoicePrompt(popup, pending);
+            manager.get().setActive(false);
+            assertEquals(1, pending.dismissals);
+        });
+        INSTRUMENTATION.waitForIdleSync();
+        scenario.onActivity(activity -> {
+            assertFalse(popup.isOpen());
+            assertNull(SitePermissionsTest.field(manager.get(), "popupPrompts"));
+            manager.get().setActive(true);
+        });
+    }
+
+    private static android.view.View findText(android.view.View root, String text) {
+        if (root instanceof android.widget.TextView
+            && text.contentEquals(((android.widget.TextView) root).getText())) return root;
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                android.view.View result = findText(group.getChildAt(i), text);
+                if (result != null) return result;
+            }
+        }
+        return null;
     }
 
     private static void assertInstallError(Exception error, int expectedCode) {

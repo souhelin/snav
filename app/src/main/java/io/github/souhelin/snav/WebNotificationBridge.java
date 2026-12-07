@@ -53,7 +53,7 @@ final class WebNotificationBridge implements WebNotificationDelegate {
         PendingIntent clickPending = PendingIntent.getActivity(context, 0, click, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent dismissPending = PendingIntent.getBroadcast(context, 0, dismiss, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ms_notifications)
             .setContentTitle(n.title == null ? source.getHost() : n.title)
             .setContentText(n.text).setSubText(source.getHost())
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setSilent(n.silent)

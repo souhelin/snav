@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "Snav native storage test fixture",
+  "version": "1.0",
+  "browser_specific_settings": {"gecko": {"id": "private-storage-fixture@snav.test"}},
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "https://example.com/*"],
+  "content_scripts": [{"matches": ["https://example.com/*"], "js": ["probe.js"], "run_at": "document_end"}]
+}

@@ -1,4 +1,7 @@
 <resources>
+    <style name="SnavTextButtonTheme">
+        <item name="materialButtonStyle">@style/Widget.Material3.Button.TextButton</item>
+    </style>
     <style name="AppTheme" parent="Theme.Material3.Light.NoActionBar">
         <item name="android:colorPrimary">@color/colorPrimary</item>
         <item name="android:colorPrimaryDark">@color/colorPrimaryDark</item>
@@ -48,4 +51,8 @@
     </style>
     <style name="AppTheme.DebugActivity" parent="@style/AppTheme" />
 
+    <!-- Scope the transparent transition scrim to in-settings search, not web dimming/dialogs. -->
+    <style name="SnavSettingsSearchOverlay" parent="">
+        <item name="scrimBackground">@android:color/transparent</item>
+    </style>
 </resources>

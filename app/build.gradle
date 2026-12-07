@@ -31,14 +31,12 @@ android {
     compileSdk 37
     buildToolsVersion '36.0.0'
 
-    useLibrary 'org.apache.http.legacy'
-
     defaultConfig {
         applicationId "io.github.souhelin.snav"
         minSdkVersion 26
         targetSdkVersion 35
-        versionCode 1
-        versionName "0.2.0"
+        versionCode 2
+        versionName "0.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         if (snavBundle) {
             ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
@@ -54,6 +52,10 @@ android {
 
     sourceSets {
         main.res.srcDir(generatedLauncherRes)
+        // Gecko DOM storage fixture is available only in emulator-test APKs.
+        if (project.hasProperty('snavEmulatorTest')) {
+            debug.assets.srcDir('src/androidTest/gecko-fixtures')
+        }
     }
 
     signingConfigs {
@@ -222,9 +224,10 @@ dependencies {
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.material3:material3'
     // Pinned stable GeckoView release; update regularly for engine security fixes.
-    implementation 'org.mozilla.geckoview:geckoview:160.0.20261116130455'
+    implementation 'org.mozilla.geckoview:geckoview:161.0.20261130185826'
+    // OS media session/notification only. Gecko remains the sole playback engine.
+    implementation 'androidx.media3:media3-session:1.8.0'
     implementation 'androidx.dynamicanimation:dynamicanimation:1.0.0'
-    implementation fileTree(dir: 'libs', include: ['*.jar'])
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'

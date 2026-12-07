@@ -6,11 +6,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.ViewGroup;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.mozilla.geckoview.AllowOrDeny;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
@@ -23,12 +19,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
-import java.net.URL;
 import java.net.URI;
-import java.security.MessageDigest;
-import java.util.Locale;
-import org.json.JSONArray;
-import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +31,8 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Runtime-level extension management. Gecko remains the source of truth. */
 final class ExtensionManager implements WebExtensionController.PromptDelegate, WebExtension.ActionDelegate {
-    static final int REQUEST_XPI = 6123;
+    static final int REQUEST_XPI = 6124;
+    static final String MOZILLA_CATALOG_URL = "https://addons.mozilla.org/pt-BR/firefox/extensions/";
     private final WeakReference<Activity> activity;
     private final WebExtensionController controller;
     private final GeckoRuntime runtime;
@@ -55,12 +47,14 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private final Map<String, WebExtension.Action> pageOverrides = new LinkedHashMap<>();
     private com.google.android.material.bottomsheet.BottomSheetDialog popupDialog;
     private String popupId;
+    private GeckoPromptController popupPrompts;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Runnable> pendingDenials = new ArrayList<>();
     private boolean closed;
     private boolean active;
     private boolean installing;
+    private Runnable refreshVisibleManager;
 
     ExtensionManager(Activity owner, GeckoRuntime runtime, GeckoSession browserSession, Consumer<String> openPage) {
         activity = new WeakReference<>(owner);
@@ -86,6 +80,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
 
     void setActiveSession(GeckoSession target) {
         if (closed || target == null) return;
+        if (target.getSettings().getUsePrivateMode() && popupDialog != null) popupDialog.dismiss();
         browserSession = target;
         attachToSession(target);
         onPageChanged();
@@ -103,8 +98,17 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         active = value;
         if (!value) {
             denyPending();
-            if (popupDialog != null) popupDialog.dismiss();
+            if (popupPrompts != null) popupPrompts.cancelChoicePrompt();
+            if (popupDialog != null && (popupPrompts == null || !popupPrompts.hasExternalFileRequest())) popupDialog.dismiss();
         }
+    }
+
+    boolean onActivityResult(int requestCode, int resultCode, Intent data) {
+        return popupPrompts != null && popupPrompts.onActivityResult(requestCode, resultCode, data);
+    }
+
+    boolean onRequestPermissionsResult(int requestCode) {
+        return popupPrompts != null && popupPrompts.onRequestPermissionsResult(requestCode);
     }
 
     void close() {
@@ -123,6 +127,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         registered.clear();
         if (controller.getPromptDelegate() == this) controller.setPromptDelegate(null);
         worker.shutdown();
+        refreshVisibleManager = null;
         activity.clear();
     }
 
@@ -133,24 +138,106 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
 
     private void notifyUser(String message) {
         Activity a = owner();
-        if (a != null) Toast.makeText(a, message, Toast.LENGTH_LONG).show();
+        if (a != null) SnavSnackbar.show(a, message, com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
     }
 
-    void show() {
-        final Activity a = owner();
+    MainActivity.BrowserPanel show() {
+        final Activity owner = owner();
+        if (!(owner instanceof MainActivity)) return null;
+        final MainActivity a = (MainActivity) owner;
+        final MainActivity.BrowserPanel panel = a.new BrowserPanel("Extensões");
+        android.widget.LinearLayout root = new android.widget.LinearLayout(a);
+        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(a);
+        scroll.setFillViewport(true);
+        android.widget.LinearLayout content = new android.widget.LinearLayout(a);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        scroll.addView(content);
+        root.addView(scroll, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+        a.addPreferenceHeading(content, "Instaladas");
+        final android.widget.LinearLayout installed = new android.widget.LinearLayout(a);
+        installed.setOrientation(android.widget.LinearLayout.VERTICAL);
+        a.addPreferenceRow(installed, R.drawable.ms_extension, "Carregando extensões…", null, null);
+        content.addView(installed);
+        a.addPreferenceHeading(content, "Gerenciar");
+        a.addPreferenceRow(content, R.drawable.ms_bolt, "Ações das extensões",
+            "Ver as ações disponíveis para a página atual", this::showActions);
+        a.addPreferenceRow(content, R.drawable.ms_upload_file, "Instalar arquivo XPI",
+            "Selecionar um arquivo e revisar suas permissões", this::pickFile);
+        a.addPreferenceRow(content, R.drawable.ms_info, "Sobre a compatibilidade",
+            "Conheça os limites das extensões no Snav", this::showCompatibility);
+        com.google.android.material.button.MaterialButton catalog =
+            new com.google.android.material.button.MaterialButton(a);
+        catalog.setText("Catálogo Mozilla");
+        catalog.setAllCaps(false);
+        catalog.setIconResource(R.drawable.ms_open_in_browser);
+        catalog.setMinHeight(dp(a, 48));
+        catalog.setOnClickListener(v -> {
+            panel.dismiss();
+            openPage.accept(MOZILLA_CATALOG_URL);
+        });
+        android.widget.LinearLayout.LayoutParams catalogParams =
+            new android.widget.LinearLayout.LayoutParams(-1, -2);
+        catalogParams.setMargins(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 16));
+        root.addView(catalog, catalogParams);
+        panel.setContentView(root);
+        panel.setOnDismissListener(dialog -> refreshVisibleManager = null);
+        panel.show();
+        refreshVisibleManager = () -> { if (panel.isShowing()) show(); };
+        controller.list().accept(extensions -> {
+            if (closed || a.isFinishing() || a.isDestroyed() || !panel.isShowing()) return;
+            installed.removeAllViews();
+            for (WebExtension extension : extensions) {
+                attachExtension(extension);
+                String description = extension.metaData.description;
+                String status = extension.metaData.enabled ? "Ativada" : "Desativada";
+                final android.widget.ImageView[] icon = new android.widget.ImageView[1];
+                android.view.View row = a.createPreferenceRow(R.drawable.ms_extension, name(extension),
+                    description == null || description.trim().isEmpty() ? status : status + " · " + description,
+                    () -> details(extension), icon);
+                installed.addView(row, new android.widget.LinearLayout.LayoutParams(-1, -2));
+                loadInstalledIcon(a, panel, extension, icon[0]);
+            }
+            if (extensions.isEmpty()) {
+                installed.addView(a.createEmptyState(R.drawable.ms_extension, "Nenhuma extensão instalada",
+                    "Use o catálogo Mozilla ou selecione um arquivo XPI para instalar."));
+            }
+        }, error -> {
+            if (closed || a.isFinishing() || a.isDestroyed() || !panel.isShowing()) return;
+            installed.removeAllViews();
+            a.addPreferenceRow(installed, R.drawable.ms_refresh, "Não foi possível carregar as extensões",
+                "Toque para tentar novamente", () -> show());
+        });
+        return panel;
+    }
+
+    private void loadInstalledIcon(MainActivity a, MainActivity.BrowserPanel panel,
+                                   WebExtension extension, android.widget.ImageView target) {
+        if (target == null) return;
+        ViewGroup.LayoutParams params = target.getLayoutParams();
+        params.width = dp(a, 40);
+        params.height = dp(a, 40);
+        target.setLayoutParams(params);
+        target.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        if (extension.metaData.icon == null) return;
+        try {
+            extension.metaData.icon.getBitmap(dp(a, 40)).accept(bitmap -> {
+                if (bitmap == null || closed || a.isFinishing() || a.isDestroyed() || !panel.isShowing()) return;
+                // Extension artwork keeps its original colors; only the fallback uses the theme tint.
+                target.setImageTintList(null);
+                target.setImageBitmap(bitmap);
+            }, error -> { /* Keep the existing fallback if the icon cannot be decoded. */ });
+        } catch (RuntimeException invalidIcon) {
+            // An invalid icon must not prevent the user from managing the extension.
+        }
+    }
+
+    private void showCompatibility() {
+        Activity a = owner();
         if (a == null) return;
-        final String[] options = {"Instaladas", "Ações das extensões", "Catálogo Mozilla", "Instalar de um link HTTPS", "Instalar arquivo XPI", "Sobre a compatibilidade"};
-        new MaterialAlertDialogBuilder(a).setTitle("Extensões")
-            .setItems(options, (dialog, which) -> {
-                if (which == 0) list();
-                else if (which == 1) showActions();
-                else if (which == 2) askCatalog();
-                else if (which == 3) askUrl();
-                else if (which == 4) pickFile();
-                else new MaterialAlertDialogBuilder(a).setTitle("Compatibilidade")
-                    .setMessage("O GeckoView aceita extensões assinadas pela Mozilla. Algumas funções de extensões, incluindo a integração completa de abas e menus de contexto, ainda não estão disponíveis no Snav. A instalação não garante que a extensão funcione.")
-                    .setPositiveButton("Entendi", null).show();
-            }).setNegativeButton("Fechar", null).show();
+        SnavSnackbar.dialogBuilder(a).setTitle("Compatibilidade")
+            .setMessage("O GeckoView aceita extensões assinadas pela Mozilla. Algumas funções de extensões, incluindo a integração completa de abas e menus de contexto, ainda não estão disponíveis no Snav. A instalação não garante que a extensão funcione.")
+            .setPositiveButton("Entendi", null).show();
     }
 
     void installFromPage(String address) {
@@ -159,10 +246,10 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         final URI uri;
         try { uri = ExtensionDownloadPolicy.parse(address); }
         catch (Exception invalid) { notifyUser("Link de extensão inválido"); return; }
-        new MaterialAlertDialogBuilder(a).setTitle("Baixar extensão?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Baixar extensão?")
             .setMessage("A página solicitou um XPI de " + uri.getHost()
                 + ". O servidor e possíveis destinos HTTPS de redirecionamento receberão solicitações. Você verá as permissões antes de instalar.")
-            .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(address, null)).show();
+            .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(address)).show();
     }
 
     private void pickFile() {
@@ -178,7 +265,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     void installFile(final Uri uri) {
         if (owner() == null || installing || uri == null || !"content".equals(uri.getScheme())) return;
         final Activity a = owner();
-        new MaterialAlertDialogBuilder(a).setTitle("Verificar arquivo de extensão?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Verificar arquivo de extensão?")
             .setMessage("O arquivo será verificado pelo GeckoView. Você verá as permissões antes da instalação.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Continuar", (dialog, which) -> {
                 if (owner() == null || installing) return;
@@ -204,36 +291,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
             }).show();
     }
 
-    private void askUrl() {
-        final Activity a = owner();
-        if (a == null || installing) { notifyUser("Aguarde a instalação em andamento"); return; }
-        EditText input = new EditText(a);
-        input.setSingleLine(true);
-        input.setHint("https://exemplo.com/extensao.xpi");
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        LinearLayout box = new LinearLayout(a);
-        box.setPadding(dp(a, 24), 0, dp(a, 24), 0);
-        box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        AlertDialog dialog = new MaterialAlertDialogBuilder(a).setTitle("Instalar de um link")
-            .setMessage("Use um link HTTPS para um arquivo XPI assinado. O servidor pode redirecionar para outros endereços HTTPS.")
-            .setView(box).setNegativeButton("Cancelar", null).setPositiveButton("Continuar", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String address = input.getText().toString().trim();
-            Uri uri = Uri.parse(address);
-            if (address.length() > 8192 || address.matches(".*\\s+.*") || !"https".equalsIgnoreCase(uri.getScheme())
-                || uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null) {
-                input.setError("Insira um link HTTPS válido, sem credenciais"); return;
-            }
-            dialog.dismiss();
-            new MaterialAlertDialogBuilder(a).setTitle("Baixar extensão?")
-                .setMessage("O servidor " + uri.getHost() + " e possíveis destinos HTTPS de redirecionamento receberão solicitações. Você verá as permissões antes de instalar.")
-                .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(address, null))
-                .show();
-        }));
-        dialog.show();
-    }
-
-    private void download(final String address, final String expectedHash) {
+    private void download(final String address) {
         final Activity a = owner();
         if (a == null || installing) return;
         installing = true;
@@ -263,8 +321,6 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                     try (InputStream in = connection.getInputStream()) { staged = stage(in, cacheDir); }
                     break;
                 }
-                if (expectedHash != null && !expectedHash.equalsIgnoreCase(sha256(staged)))
-                    throw new IOException("A integridade do arquivo não corresponde ao catálogo");
                 final String origin = "HTTPS: " + target.getHost();
                 final List<String> warnings = ExtensionCompatibilityChecker.inspect(staged);
                 final File result = staged;
@@ -274,109 +330,6 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 main.post(() -> failed("Não foi possível baixar ou validar a extensão."));
             } finally { if (connection != null) connection.disconnect(); }
         });
-    }
-
-    private static String sha256(File file) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        byte[] buffer = new byte[8192];
-        try (InputStream input = new java.io.FileInputStream(file)) {
-            int read;
-            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
-        }
-        StringBuilder value = new StringBuilder(64);
-        for (byte b : digest.digest()) value.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-        return value.toString();
-    }
-
-    private static final class CatalogEntry {
-        final String name, summary, version, url, hash;
-        CatalogEntry(String name, String summary, String version, String url, String hash) {
-            this.name = name; this.summary = summary; this.version = version; this.url = url; this.hash = hash;
-        }
-    }
-
-    private void askCatalog() {
-        Activity a = owner();
-        if (a == null) return;
-        EditText search = new EditText(a);
-        search.setSingleLine(true); search.setHint("Nome da extensão (opcional)");
-        search.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
-        LinearLayout box = new LinearLayout(a);
-        box.setPadding(dp(a, 24), 0, dp(a, 24), 0);
-        box.addView(search, new LinearLayout.LayoutParams(-1, -2));
-        new MaterialAlertDialogBuilder(a).setTitle("Catálogo Mozilla")
-            .setMessage("O termo pesquisado será enviado à Mozilla. O catálogo indica compatibilidade com Android, mas não garante que todas as funções funcionem no Snav.")
-            .setView(box).setNegativeButton("Cancelar", null).setPositiveButton("Pesquisar", (d, w) ->
-                loadCatalog(search.getText().toString().trim())).show();
-    }
-
-    private static String localized(JSONObject object, String fallback) {
-        if (object == null) return fallback;
-        String text = object.optString("pt-BR", "");
-        if (text.isEmpty()) text = object.optString("en-US", "");
-        if (text.isEmpty()) {
-            java.util.Iterator<String> keys = object.keys();
-            if (keys.hasNext()) text = object.optString(keys.next(), "");
-        }
-        return text.isEmpty() ? fallback : text;
-    }
-
-    private void loadCatalog(final String query) {
-        if (owner() == null) return;
-        notifyUser("Consultando catálogo…");
-        worker.execute(() -> {
-            HttpsURLConnection connection = null;
-            try {
-                String address = "https://addons.mozilla.org/api/v5/addons/search/?app=android&appversion=160.0&type=extension&promoted=recommended&page_size=10&lang=pt-BR&q="
-                    + java.net.URLEncoder.encode(query, "UTF-8");
-                connection = (HttpsURLConnection) new URL(address).openConnection();
-                connection.setInstanceFollowRedirects(false); connection.setConnectTimeout(15000); connection.setReadTimeout(30000);
-                if (connection.getResponseCode() != 200) throw new IOException("Catálogo indisponível");
-                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-                try (InputStream input = connection.getInputStream()) {
-                    byte[] buffer = new byte[8192]; int count, total = 0;
-                    while ((count = input.read(buffer)) != -1) {
-                        total += count;
-                        if (total > 4 * 1024 * 1024) throw new IOException("Resposta muito grande");
-                        bytes.write(buffer, 0, count);
-                    }
-                }
-                JSONArray results = new JSONObject(bytes.toString("UTF-8")).getJSONArray("results");
-                List<CatalogEntry> entries = new ArrayList<>();
-                for (int i = 0; i < results.length(); i++) {
-                    JSONObject item = results.optJSONObject(i);
-                    if (item == null) continue;
-                    JSONObject version = item.optJSONObject("current_version");
-                    JSONObject file = version == null ? null : version.optJSONObject("file");
-                    if (file == null) continue;
-                    String url = file.optString("url", ""), hash = file.optString("hash", "");
-                    if (!hash.matches("(?i)sha256:[0-9a-f]{64}")) continue;
-                    try { ExtensionDownloadPolicy.parse(url); } catch (Exception invalid) { continue; }
-                    entries.add(new CatalogEntry(localized(item.optJSONObject("name"), "Extensão"),
-                        localized(item.optJSONObject("summary"), "Sem descrição"), version.optString("version", ""),
-                        url, hash.substring(7)));
-                }
-                main.post(() -> showCatalog(entries));
-            } catch (Exception error) {
-                main.post(() -> notifyUser("Não foi possível consultar o catálogo"));
-            } finally { if (connection != null) connection.disconnect(); }
-        });
-    }
-
-    private void showCatalog(List<CatalogEntry> entries) {
-        Activity a = owner(); if (a == null) return;
-        if (entries.isEmpty()) {
-            new MaterialAlertDialogBuilder(a).setTitle("Catálogo Mozilla").setMessage("Nenhuma extensão recomendada encontrada")
-                .setPositiveButton("Fechar", null).show(); return;
-        }
-        String[] names = new String[entries.size()];
-        for (int i = 0; i < names.length; i++) names[i] = entries.get(i).name + " · " + entries.get(i).version;
-        new MaterialAlertDialogBuilder(a).setTitle("Catálogo Mozilla").setItems(names, (dialog, selected) -> {
-            CatalogEntry item = entries.get(selected);
-            new MaterialAlertDialogBuilder(a).setTitle(item.name).setMessage(item.summary
-                + "\n\nVersão " + item.version + "\nO download pode usar redirecionamentos HTTPS. A compatibilidade com o Snav não é garantida.")
-                .setNegativeButton("Cancelar", null).setPositiveButton("Baixar", (d, w) -> download(item.url, item.hash)).show();
-        }).setNegativeButton("Fechar", null).show();
     }
 
     private static File stage(InputStream input, File directory) throws IOException {
@@ -419,6 +372,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                     if (a != null) a.getSharedPreferences("snav_extension_origins", Activity.MODE_PRIVATE)
                         .edit().putString(extension.id, origin).apply();
                     notifyUser("Extensão instalada");
+                    if (refreshVisibleManager != null) refreshVisibleManager.run();
                 },
                 error -> { file.delete(); failed("Não foi possível instalar. Verifique a assinatura e a compatibilidade da extensão."); });
         } catch (RuntimeException error) {
@@ -430,25 +384,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private static int dp(Activity a, int value) { return Math.round(value * a.getResources().getDisplayMetrics().density); }
 
     private void list() {
-        final Activity a = owner();
-        if (a == null) return;
-        notifyUser("Carregando extensões…");
-        controller.list().accept(extensions -> {
-            if (owner() == null) return;
-            for (WebExtension extension : extensions) attachExtension(extension);
-            if (extensions.isEmpty()) {
-                new MaterialAlertDialogBuilder(a).setTitle("Extensões instaladas").setMessage("Nenhuma extensão instalada")
-                    .setPositiveButton("Fechar", null).show(); return;
-            }
-            String[] names = new String[extensions.size()];
-            for (int i = 0; i < names.length; i++) {
-                WebExtension ext = extensions.get(i);
-                names[i] = name(ext) + " · " + (ext.metaData.enabled ? "Ativada" : "Desativada");
-            }
-            new MaterialAlertDialogBuilder(a).setTitle("Extensões instaladas").setItems(names,
-                (dialog, which) -> details(extensions.get(which)))
-                .setNegativeButton("Fechar", null).show();
-        }, error -> notifyUser("Não foi possível carregar as extensões"));
+        show();
     }
 
     private void details(final WebExtension extension) {
@@ -473,8 +409,8 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         final String[] options = hasOptions
             ? new String[]{"Configurações da extensão", meta.enabled ? "Desativar" : "Ativar", "Verificar atualização", "Revogar permissões opcionais", "Desinstalar"}
             : new String[]{meta.enabled ? "Desativar" : "Ativar", "Verificar atualização", "Revogar permissões opcionais", "Desinstalar"};
-        AlertDialog detailsDialog = new MaterialAlertDialogBuilder(a).setTitle(name(extension)).setMessage(info.toString())
-            .setPositiveButton("Ações", (dialog, which) -> new MaterialAlertDialogBuilder(a).setTitle(name(extension))
+        AlertDialog detailsDialog = SnavSnackbar.dialogBuilder(a).setTitle(name(extension)).setMessage(info.toString())
+            .setPositiveButton("Ações", (dialog, which) -> SnavSnackbar.dialogBuilder(a).setTitle(name(extension))
                 .setItems(options, (d, selected) -> {
                     if (hasOptions && selected == 0) { openOptionsPage(extension); return; }
                     int action = selected - (hasOptions ? 1 : 0);
@@ -485,7 +421,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 }).setNegativeButton("Cancelar", null).show())
             .setNegativeButton("Voltar", (dialog, which) -> list()).create();
         detailsDialog.show();
-        meta.icon.getBitmap(dp(a, 40)).accept(bitmap -> {
+        if (meta.icon != null) meta.icon.getBitmap(dp(a, 40)).accept(bitmap -> {
             if (bitmap != null && detailsDialog.isShowing() && owner() != null)
                 detailsDialog.setIcon(new android.graphics.drawable.BitmapDrawable(a.getResources(), bitmap));
         }, error -> android.util.Log.w("SnavExtensions", "Ícone da extensão indisponível", error));
@@ -554,6 +490,8 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     }
 
     private WebExtension.Action activeActionFor(String id) {
+        // Private-site data must not be passed through a normal extension popup.
+        if (browserSession != null && browserSession.getSettings().getUsePrivateMode()) return null;
         WebExtension.Action browser = resolved(browserActions.get(id), browserOverrides.get(id));
         if (browser != null && Boolean.TRUE.equals(browser.enabled)) return browser;
         WebExtension.Action page = resolved(pageActions.get(id), pageOverrides.get(id));
@@ -604,6 +542,10 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
 
     void showActions() {
         Activity a = owner(); if (a == null) return;
+        if (browserSession != null && browserSession.getSettings().getUsePrivateMode()) {
+            notifyUser("Ações de extensões estão disponíveis somente em abas normais");
+            return;
+        }
         List<WebExtension.Action> actions = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         for (Map.Entry<String, WebExtension> entry : registered.entrySet()) {
@@ -618,10 +560,10 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
             }
         }
         if (actions.isEmpty()) {
-            new MaterialAlertDialogBuilder(a).setTitle("Ações das extensões").setMessage("Nenhuma ação disponível nesta página")
+            SnavSnackbar.dialogBuilder(a).setTitle("Ações das extensões").setMessage("Nenhuma ação disponível nesta página")
                 .setPositiveButton("Fechar", null).show(); return;
         }
-        new MaterialAlertDialogBuilder(a).setTitle("Ações das extensões")
+        SnavSnackbar.dialogBuilder(a).setTitle("Ações das extensões")
             .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).click())
             .setNegativeButton("Fechar", null).show();
     }
@@ -658,6 +600,10 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     }
 
     private GeckoResult<GeckoSession> openPopup(WebExtension extension) {
+        if (browserSession != null && browserSession.getSettings().getUsePrivateMode()) {
+            notifyUser("Abra as ações da extensão em uma aba normal");
+            return null;
+        }
         Activity a = owner();
         if (a == null) return null;
         if (popupDialog != null) popupDialog.dismiss();
@@ -665,7 +611,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
         final GeckoView view = new GeckoView(a);
         view.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW);
         final com.google.android.material.bottomsheet.BottomSheetDialog sheet =
-            new com.google.android.material.bottomsheet.BottomSheetDialog(a);
+            createExtensionWindow(a, view, name(extension));
         popup.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override public void onCloseRequest(GeckoSession session) { sheet.dismiss(); }
             @Override public void onCrash(GeckoSession session) { sheet.dismiss(); notifyUser("A janela da extensão falhou"); }
@@ -683,17 +629,54 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 return GeckoResult.deny();
             }
         });
+        final GeckoPromptController prompts = new GeckoPromptController(a, popup,
+            () -> extension.metaData.baseUrl, () -> owner() != null && sheet.isShowing(), 4111, 4113);
+        popupPrompts = prompts;
         popup.open(runtime);
         view.setSession(popup);
-        view.setLayoutParams(new ViewGroup.LayoutParams(-1, dp(a, 520)));
-        sheet.setContentView(view);
         sheet.setOnDismissListener(ignored -> {
+            prompts.close();
+            if (popupPrompts == prompts) popupPrompts = null;
             view.releaseSession(); popup.close();
             if (popupDialog == sheet) { popupDialog = null; popupId = null; }
         });
         popupDialog = sheet; popupId = extension.id;
         sheet.show(); popup.setActive(true);
         return GeckoResult.fromValue(popup);
+    }
+
+    /** Keep page scrolling separate from dismiss gestures and size it to the real viewport. */
+    static com.google.android.material.bottomsheet.BottomSheetDialog createExtensionWindow(
+            Activity a, android.view.View content, String title) {
+        com.google.android.material.bottomsheet.BottomSheetDialog sheet =
+            SnavSnackbar.track(new com.google.android.material.bottomsheet.BottomSheetDialog(a));
+        android.widget.LinearLayout root = new android.widget.LinearLayout(a);
+        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        com.google.android.material.appbar.MaterialToolbar toolbar =
+            new com.google.android.material.appbar.MaterialToolbar(a);
+        toolbar.setTitle(title);
+        toolbar.setNavigationIcon(R.drawable.ms_close);
+        toolbar.setNavigationIconTint(com.google.android.material.color.MaterialColors.getColor(a,
+            com.google.android.material.R.attr.colorOnSurface, a.getColor(R.color.snav_on_surface)));
+        toolbar.setNavigationContentDescription("Fechar janela da extensão");
+        toolbar.setNavigationOnClickListener(v -> sheet.dismiss());
+        root.addView(toolbar, new android.widget.LinearLayout.LayoutParams(-1, dp(a, 56)));
+        root.addView(content, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+        sheet.setContentView(root, new ViewGroup.LayoutParams(-1, -1));
+        sheet.setCanceledOnTouchOutside(false);
+        sheet.getBehavior().setDraggable(false);
+        sheet.getBehavior().setSkipCollapsed(true);
+        if (sheet.getWindow() != null) sheet.getWindow().setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        android.view.View surface = sheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (surface != null) {
+            ViewGroup.LayoutParams params = surface.getLayoutParams();
+            params.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            surface.setLayoutParams(params);
+        }
+        // Configure before the first layout instead of animating from a collapsed, clipped viewport.
+        sheet.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
+        return sheet;
     }
 
     private void toggle(WebExtension extension) {
@@ -707,13 +690,14 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private void update(WebExtension extension) {
         Activity a = owner();
         if (a == null) return;
-        new MaterialAlertDialogBuilder(a).setTitle("Verificar atualização?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Verificar atualização?")
             .setMessage("O GeckoView baixará e instalará uma atualização disponível. Novas permissões serão solicitadas.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Verificar", (d, w) -> {
                 notifyUser("Verificando atualização…");
                 controller.update(extension).accept(updated -> {
                     if (updated != null && !closed) attachExtension(updated);
                     notifyUser(updated == null ? "Nenhuma atualização disponível" : "Extensão atualizada");
+                    if (refreshVisibleManager != null) refreshVisibleManager.run();
                 }, error -> notifyUser("Não foi possível atualizar a extensão"));
             }).show();
     }
@@ -721,7 +705,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
     private void uninstall(WebExtension extension) {
         Activity a = owner();
         if (a == null) return;
-        new MaterialAlertDialogBuilder(a).setTitle("Desinstalar " + name(extension) + "?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Desinstalar " + name(extension) + "?")
             .setMessage("Os dados da extensão serão removidos.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Desinstalar", (d, w) ->
                 controller.uninstall(extension).accept(ignored -> {
@@ -742,7 +726,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
                 && meta.grantedOptionalDataCollectionPermissions.length == 0) {
             notifyUser("Nenhuma permissão opcional concedida"); return;
         }
-        new MaterialAlertDialogBuilder(a).setTitle("Revogar permissões opcionais?")
+        SnavSnackbar.dialogBuilder(a).setTitle("Revogar permissões opcionais?")
             .setMessage("Permissões obrigatórias não podem ser revogadas separadamente. A extensão pode deixar de funcionar.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Revogar", (d, w) ->
                 controller.removeOptionalPermissions(extension.id, meta.grantedOptionalPermissions,
@@ -808,7 +792,7 @@ final class ExtensionManager implements WebExtensionController.PromptDelegate, W
             if (dialog[0] != null) dialog[0].dismiss();
         };
         pendingDenials.add(deny);
-        dialog[0] = new MaterialAlertDialogBuilder(a).setTitle(title).setMessage(text)
+        dialog[0] = SnavSnackbar.dialogBuilder(a).setTitle(title).setMessage(text)
             .setNegativeButton("Recusar", (d, w) -> deny.run())
             .setPositiveButton("Permitir", (d, w) -> {
                 if (!finished[0]) { finished[0] = true; decision.resolve(true); }

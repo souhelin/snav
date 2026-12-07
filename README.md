@@ -45,14 +45,15 @@ Veja [cores e mensagens](docs/MATERIAL_COLOR_E_SNACKBAR.md) para os detalhes da 
 - A tela inicial exibe até quatro atalhos fixados e quatro páginas recentes. Os atalhos podem ser editados e gerenciados.
 - Puxe a página para baixo a partir do topo para tentar atualizá-la. O gesto depende da resposta do Gecko e pode ser rejeitado para evitar atualizações acidentais. Em páginas curtas, sem rolagem, o gesto não funcionou no emulador testado; nesse caso, use a opção de recarregar no menu. Consulte [atualização por arrasto](docs/PULL_TO_REFRESH.md).
 - Consulte informações do site e use o modo de leitura ou a tradução quando estiverem disponíveis. O resultado depende da página e dos serviços envolvidos.
+- No menu de três pontos, ative **Site de computador** para solicitar a versão para desktop e usar um viewport mais amplo. A página é recarregada; a escolha fica na aba atual, inclusive após restaurá-la. Alguns sites ainda podem exibir a versão móvel.
 
 As correções de interface, permissões e lacunas conhecidas da integração estão registradas na [revisão do GeckoView](docs/REVISAO_GECKOVIEW_E_INTERFACE.md).
 
 ## Extensões
 
-Em **Ferramentas > Extensões**, o gerenciador permite pesquisar no catálogo da Mozilla e instalar arquivos XPI por HTTPS ou pelo seletor de arquivos. O download e a instalação pedem confirmação. O GeckoView verifica o pacote e sua assinatura.
+Em **Ferramentas > Extensões**, o gerenciador nativo abre o catálogo da Mozilla em uma aba para pesquisar extensões e também permite selecionar um arquivo XPI. Links diretos HTTPS para arquivos `.xpi` podem iniciar a instalação com confirmação. O GeckoView verifica o pacote e sua assinatura; a disponibilidade do botão de instalação no site depende da compatibilidade indicada pela Mozilla e do comportamento do próprio site.
 
-A tela também oferece controles para ativar, desativar, atualizar e remover extensões, além de revogar permissões opcionais.
+A tela também oferece controles para ativar, desativar, atualizar e remover extensões, além de revogar permissões opcionais. Quando a extensão está ativada e fornece uma página de opções válida, suas configurações podem ser abertas pelo gerenciador.
 
 A instalação de uma extensão não garante compatibilidade. A integração com abas e menus de contexto é limitada, e o Snav não oferece um canal genérico de mensagens nativas para extensões de terceiros. O suporte a cada extensão e às suas APIs depende do GeckoView e do que o aplicativo implementa.
 
@@ -87,6 +88,7 @@ Veja [detalhes do ícone temático](docs/THEMED_APP_ICON.md).
 
 | Item | Configuração |
 |---|---|
+| Versão do aplicativo | v0.1.0 (`versionCode` 2) |
 | Plataforma | Android |
 | Android mínimo | API 26 (Android 8.0) |
 | SDK de compilação | API 37 |
@@ -95,7 +97,7 @@ Veja [detalhes do ícone temático](docs/THEMED_APP_ICON.md).
 | Interface | Android Views/XML e Compose Material 3 na atualização por arrasto |
 | Android Gradle Plugin | 9.1.1 |
 | Gradle | 9.3.1 |
-| GeckoView | 160.0.20261116130455 |
+| GeckoView | 161.0.20261130185826 |
 | Identificador do aplicativo | `io.github.souhelin.snav` |
 | ABIs de distribuição | ARM64 e ARMv7 |
 
@@ -103,10 +105,9 @@ A mudança do identificador faz o Android tratar esta versão como um aplicativo
 
 ### Ambiente
 
-O repositório não inclui Gradle Wrapper. Antes de compilar, instale:
+O repositório inclui Gradle Wrapper 9.3.1 com checksum da distribuição. Antes de compilar, instale:
 
 - JDK 17.
-- Gradle 9.3.1.
 - Android SDK 37.
 - Android Build Tools 36.0.0.
 
@@ -115,13 +116,13 @@ O repositório não inclui Gradle Wrapper. Antes de compilar, instale:
 Para executar os testes unitários e gerar uma build de depuração:
 
 ```bash
-gradle :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
 Para executar os testes instrumentados em um emulador x86_64 conectado:
 
 ```bash
-gradle -PsnavEmulatorTest=true :app:connectedDebugAndroidTest
+./gradlew -PsnavEmulatorTest=true :app:connectedDebugAndroidTest
 ```
 
 A propriedade seleciona x86_64 para o emulador. As compilações normais continuam usando as ABIs de distribuição. Execute os testes instrumentados em uma instalação isolada: os testes de extensões instalam e removem pacotes de teste.
@@ -133,7 +134,7 @@ O workflow [Android PR verification](.github/workflows/android-pr-verify.yml) ex
 Para gerar um Android App Bundle (AAB) com as ABIs de distribuição:
 
 ```bash
-gradle -PsnavBuildBundle=true :app:bundleRelease
+./gradlew -PsnavBuildBundle=true :app:bundleRelease
 ```
 
 Essa propriedade mantém os arquivos intermediários do AAB separados dos APKs por arquitetura.
@@ -141,7 +142,7 @@ Essa propriedade mantém os arquivos intermediários do AAB separados dos APKs p
 Para gerar uma release assinada, configure as variáveis de ambiente `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`, e execute:
 
 ```bash
-gradle :app:assembleRelease
+./gradlew :app:assembleRelease
 ```
 
 Sem todas as variáveis, o projeto pode gerar uma release não assinada para validar o build. Não compartilhe chaves ou senhas. O [workflow de release](.github/workflows/android-release.yml) descreve a configuração de CI, quando disponível.

@@ -2,7 +2,7 @@
 ## Regras obrigatórias de desenvolvimento, arquitetura, identidade visual e desempenho
 
 **Projeto:** Snav Browser  
-**Repositório oficial:** https://github.com/souhelin/Snav-Browser  
+**Repositório oficial:** https://github.com/souhelin/snav  
 **Plataforma:** Android  
 **Idioma principal:** Português (Brasil)
 
@@ -551,3 +551,31 @@ A especificação normativa completa está em `docs/PRIVACY_SECURITY_POLICY.md`.
 ## Regra de evidência
 
 Documentação, roadmap e interface não provam implementação. Marcar qualquer item como concluído somente após inspecionar o código, executar testes relevantes e registrar limitações. Se uma API GeckoView não oferecer controle por origem ou cobertura universal, explicar a limitação em vez de prometer comportamento inexistente.
+
+---
+
+# 18. VERIFICAÇÕES OBRIGATÓRIAS ANTES DE FINALIZAR
+
+Antes de finalizar qualquer implementação no Snav:
+
+1. Analise os possíveis impactos na segurança e privacidade.
+
+2. Verifique se a alteração introduz permissões desnecessárias.
+
+3. Procure exposição de tokens, senhas, chaves e dados sensíveis.
+
+4. Verifique armazenamento e transmissão de informações.
+
+5. Confira a compatibilidade com GeckoView.
+
+6. Execute os testes disponíveis.
+
+7. Informe vulnerabilidades encontradas, riscos e limitações.
+
+Não declare uma implementação segura sem evidências.
+
+Não remova proteções de segurança para facilitar a implementação.
+
+Não altere arquivos fora do escopo sem justificativa.
+
+Apresente um resumo das verificações realizadas e dos problemas que ainda precisam ser resolvidos.
