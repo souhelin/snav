@@ -88,6 +88,7 @@ Veja [detalhes do ícone temático](docs/THEMED_APP_ICON.md).
 
 | Item | Configuração |
 |---|---|
+| Versão do aplicativo | v0.1.0 (`versionCode` 2) |
 | Plataforma | Android |
 | Android mínimo | API 26 (Android 8.0) |
 | SDK de compilação | API 37 |
